@@ -32,6 +32,7 @@ cd experiments/e4-fronteira-segmento
 ./run.sh            # verificação: 20 handshakes por grupo no Regime 2
 ./run.sh 50         # 50 repetições por grupo
 python3 analise.py  # reimprime as tabelas a partir dos CSVs
+python3 figura_split.py  # gera a figura PNG do split a partir dos pcaps
 ```
 
 Pré-requisito: Docker rodando. Nada é instalado no host; tudo roda nos
@@ -45,6 +46,7 @@ containers. O `run.sh` escreve em `resultados/`:
 | `offloads-antes-depois.txt` | estado dos offloads (inclui LRO) antes/depois de desligar |
 | `middlebox.log` | decisão do middlebox por conexão (ACEITA/REJEITA + motivo) |
 | `ambiente.txt` | SO, CPU, versões (OpenSSL, tshark, Docker), SHA do git, data |
+| `split-clienthello-mtu1280.png` | figura do split (clássico 1 seg vs híbrido 2 seg, MTU 1280), gerada por `figura_split.py` a partir dos pcaps |
 
 ## Como se conta o número de segmentos
 

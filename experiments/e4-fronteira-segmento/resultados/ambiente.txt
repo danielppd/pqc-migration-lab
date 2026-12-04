@@ -1,0 +1,8 @@
+data_utc=2026-12-04T21:53:18Z
+git_sha=0c135633890f6ed71e2b493f84361eb7556f4df0
+git_dirty=sim
+host_uname=Darwin BARTE-KQY9MG4K95 25.6.0 Darwin Kernel Version 25.6.0: Mon Oct 12 00:40:18 PDT 2026; root:xnu-12377.161.15.701.48~2/RELEASE_ARM64_T8142 arm64
+docker_server=29.10.1
+openssl_container=OpenSSL 3.5.10 1 Dec 2026 (Library: OpenSSL 3.5.10 1 Dec 2026)
+tshark_container=TShark (Wireshark) 4.4.19.
+imagem=e4-fronteira (debian:trixie-slim)

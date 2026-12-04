@@ -1,0 +1,57 @@
+# Infra do E4: tres containers numa rede dedicada (172.31.0.0/24).
+#
+#   cliente (172.31.0.20) --> middlebox (172.31.0.30) --> servidor (172.31.0.10)
+#
+# O middlebox e um proxy TCP transparente (Regime 2). Para medir SOB o filtro,
+# o cliente conecta no middlebox; para a auditoria de segmentos (Regime 1, pilha
+# limpa) o cliente conecta direto no servidor. O netem e aplicado DENTRO dos
+# containers em runtime (precisa de NET_ADMIN), igual ao E3.
+
+services:
+  servidor:
+    build: .
+    image: e4-fronteira
+    container_name: e4-servidor
+    cap_add: [NET_ADMIN]
+    networks:
+      lab:
+        ipv4_address: 172.31.0.10
+    volumes:
+      - ./scripts:/e4/scripts:ro
+      - ./resultados:/e4/resultados
+    working_dir: /e4
+
+  middlebox:
+    build: .
+    image: e4-fronteira
+    container_name: e4-middlebox
+    cap_add: [NET_ADMIN]
+    networks:
+      lab:
+        ipv4_address: 172.31.0.30
+    volumes:
+      - ./scripts:/e4/scripts:ro
+      - ./resultados:/e4/resultados
+    working_dir: /e4
+    depends_on: [servidor]
+
+  cliente:
+    build: .
+    image: e4-fronteira
+    container_name: e4-cliente
+    cap_add: [NET_ADMIN]
+    networks:
+      lab:
+        ipv4_address: 172.31.0.20
+    volumes:
+      - ./scripts:/e4/scripts:ro
+      - ./resultados:/e4/resultados
+    working_dir: /e4
+    depends_on: [servidor, middlebox]
+
+networks:
+  lab:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.0.0/24

@@ -32,8 +32,21 @@ MTU="${4:?faltou MTU}"
 # o checksum ainda nao preenchido, e o par os DESCARTA: o handshake nunca
 # completa (trava em "Connecting to"). Desligar o offload de checksum/segmentacao
 # resolve. Sem isto, nenhuma condicao com delay funciona. Ver README (limitacao).
+# LRO (large receive offload) foi acrescentado a lista: se o LRO estiver on, a
+# NIC REMONTA segmentos TCP recebidos antes do tcpdump os ver, e a contagem de
+# segmentos do ClientHello fica errada (esconde o split). Registramos o estado
+# anterior de cada offload antes de desligar, para o comentario da auditoria.
+# Nic virtual (veth do Docker) pode nao suportar alguns; erro e ignorado.
 if command -v ethtool >/dev/null 2>&1; then
-  for off in tx rx tso gso gro; do ethtool -K "$IFACE" "$off" off >/dev/null 2>&1 || true; done
+  echo "# estado dos offloads em $IFACE ANTES de desligar:"
+  ethtool -k "$IFACE" 2>/dev/null \
+    | grep -E '^(tx-checksumming|rx-checksumming|tcp-segmentation-offload|generic-segmentation-offload|generic-receive-offload|large-receive-offload):' \
+    || echo "# (ethtool -k nao reportou os campos; NIC virtual limitada)"
+  for off in tx rx tso gso gro lro; do ethtool -K "$IFACE" "$off" off >/dev/null 2>&1 || true; done
+  echo "# offloads apos desligar (tx rx tso gso gro lro):"
+  ethtool -k "$IFACE" 2>/dev/null \
+    | grep -E '^(tx-checksumming|rx-checksumming|tcp-segmentation-offload|generic-segmentation-offload|generic-receive-offload|large-receive-offload):' \
+    || true
 fi
 
 # Metade do RTT em cada ponta.

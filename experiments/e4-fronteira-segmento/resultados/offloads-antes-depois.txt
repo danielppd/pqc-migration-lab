@@ -1,0 +1,68 @@
+### cliente eth0, MTU=1500
+# estado dos offloads em eth0 ANTES de desligar:
+rx-checksumming: on
+tx-checksumming: on
+tcp-segmentation-offload: on
+generic-segmentation-offload: on
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+# offloads apos desligar (tx rx tso gso gro lro):
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+netem em eth0: delay 0.000ms (RTT total 0ms), perda 0%, MTU 1500
+qdisc netem 8014: root refcnt 11 limit 1000 seed 12698148193293127329
+### servidor eth0, MTU=1500
+# estado dos offloads em eth0 ANTES de desligar:
+rx-checksumming: on
+tx-checksumming: on
+tcp-segmentation-offload: on
+generic-segmentation-offload: on
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+# offloads apos desligar (tx rx tso gso gro lro):
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+netem em eth0: delay 0.000ms (RTT total 0ms), perda 0%, MTU 1500
+qdisc netem 8015: root refcnt 11 limit 1000 seed 4546070323224691452
+### cliente eth0, MTU=1280
+# estado dos offloads em eth0 ANTES de desligar:
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+# offloads apos desligar (tx rx tso gso gro lro):
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+netem em eth0: delay 0.000ms (RTT total 0ms), perda 0%, MTU 1280
+qdisc netem 8016: root refcnt 11 limit 1000 seed 17563068520013166685
+### servidor eth0, MTU=1280
+# estado dos offloads em eth0 ANTES de desligar:
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+# offloads apos desligar (tx rx tso gso gro lro):
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+netem em eth0: delay 0.000ms (RTT total 0ms), perda 0%, MTU 1280
+qdisc netem 8017: root refcnt 11 limit 1000 seed 3484120855360175159

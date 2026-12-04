@@ -1,0 +1,5 @@
+mtu,grupo,clienthello_bytes,segmentos_tcp
+1500,x25519,221,1
+1500,X25519MLKEM768,1397,1
+1280,x25519,221,1
+1280,X25519MLKEM768,1402,2

@@ -1,30 +1,16 @@
 # pqc-migration-lab
 
-Base de estudo e experimentos de uma pesquisa sobre engenharia da migração pós-quântica (custo da troca de chaves híbrida no TLS 1.3).
-
-## Ideia do repositório
-
-A documentação foi montada com [Fumadocs](https://fumadocs.dev), para ter um site navegável com páginas curtas, figuras e vídeos. Por questão de aprendizado, a pasta de **aulas** reorganiza o conteúdo de cada aula e, ao fim de cada página, relaciona o que foi aprendido com o tema do artigo. A ideia é entender os fundamentos (modelo de ameaça, cifras, modos de operação, criptografia pós-quântica) e ver onde cada um entra na pesquisa. O artigo em si é escrito em LaTeX, no Overleaf.
+Artigo e experimentos de uma pesquisa sobre a troca de chaves híbrida X25519MLKEM768 no TLS 1.3, com recorte na fronteira de segmento TCP do ClientHello.
 
 ## Estrutura de pastas
 
 ```
-docs/                       # site Fumadocs
-  content/docs/
-    aulas/                  # uma pasta por aula (aula-NN-tema): páginas curtas,
-                            # exercícios resolvidos, revisão e mapa de conceitos
-    artigo/                 # escopo, hipóteses, modelo de ameaças, experimentos e cronograma
-    referencia/             # glossário e catálogo de fontes (vídeos e figuras)
+artigo.pdf                  # versão mais recente do artigo
 experiments/
-  e1-bytes-handshake/       # script, README e resultados dos experimentos
+  e1-bytes-handshake/       # tamanho das mensagens de handshake por grupo
+  e2-cpu/                   # tempo de processamento do handshake, sem rede
+  e3-rede/                  # handshake sob rede emulada com Docker e netem
+  e4-fronteira-segmento/    # segmentos TCP do ClientHello e modelo de middlebox
 ```
 
-## Rodar o site
-
-```bash
-cd docs
-pnpm install
-pnpm dev
-```
-
-Abra http://localhost:3000.
+Cada experimento tem um README com o método, os pré-requisitos, o comando de execução e os resultados, e guarda os dados brutos em `resultados/`.

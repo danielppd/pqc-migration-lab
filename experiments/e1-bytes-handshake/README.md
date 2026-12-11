@@ -40,7 +40,7 @@ Comparando as extensões do ClientHello (grupo MLKEM768):
 
 O **`key_share` é idêntico** nas duas implementações, e o ServerHello também
 (1178/1210/1243 B nos três grupos). É o custo real da troca de chaves, o que a
-[H1](../../docs/content/docs/artigo/pergunta-e-hipoteses.mdx) mede: **não é
+H1 mede: **não é
 artefato do OpenSSL nativo**.
 
 A diferença de +150 B no ClientHello está **toda** na extensão

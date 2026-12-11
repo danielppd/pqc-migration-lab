@@ -4,7 +4,7 @@ Mede o custo de **CPU** do handshake completo para cada grupo de troca de chaves
 `x25519` (base), `MLKEM768`, `X25519MLKEM768` e `SecP256r1MLKEM768`.
 
 Variável independente: o grupo. Variável dependente: tempo do handshake. Linha de
-base: `x25519`. Hipótese testada: [H2](../../docs/content/docs/artigo/pergunta-e-hipoteses.mdx).
+base: `x25519`. Hipótese testada: H2.
 
 ## Decisão de método
 
@@ -70,5 +70,5 @@ Este é o **piloto** que o cronograma da semana 2 pede. A rodada final precisa, 
 `e2-cpu.mdx`:
 
 - repetir em **Linux**, onde dá para fixar frequência/turbo e isolar um núcleo
-  (no macOS não dá — limitação já declarada em [riscos](../../docs/content/docs/artigo/riscos.mdx));
+  (no macOS isso não é possível, limitação já declarada no artigo);
 - validação cruzada em **Go `crypto/tls`** (2 das 4 condições) como robustez de stack.

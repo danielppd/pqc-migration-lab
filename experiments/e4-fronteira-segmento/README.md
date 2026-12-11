@@ -103,7 +103,7 @@ Taxa de sucesso sob o middlebox (MTU 1280, perda 0%), intervalo de Wilson 95%:
 | X25519MLKEM768 | 20 | 0 | 0,000 | 0,000–0,161 |
 
 Checagem de sanidade: clássico passa o filtro (~100%), híbrido 2-segmentos falha
-(~0%). Os números acima são o que foi medido; a interpretação é do Daniel.
+(~0%). Os números acima são o que foi medido, e a interpretação fica restrita ao artigo.
 
 ## Limitações
 
@@ -115,4 +115,4 @@ Checagem de sanidade: clássico passa o filtro (~100%), híbrido 2-segmentos fal
   script.
 - Plataforma: Docker no macOS (veth virtual). A contagem de segmentos e a
   taxa de sucesso sob o filtro não dependem do relógio fino; para a cauda de
-  p99 do Regime 1 o alvo é um Linux controlado (fora do escopo de hoje).
+  p99 do Regime 1 o alvo é um Linux controlado (fora do escopo deste experimento).

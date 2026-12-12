@@ -8,7 +8,8 @@ Le resultados/conexoes.csv (uma linha por conexao) e imprime, em Markdown:
      intervalo de Wilson de 95%.
   2. Parte 2: resultado por condicao sob o Traefik e o cruzamento do resultado
      com a posicao do server_name da mesma conexao.
-  3. Comprovacao do espacamento entre o primeiro e o segundo segmento.
+  3. Comprovacao do espacamento entre o primeiro e o segundo segmento, e o
+     momento em que o Traefik abre a conexao ao destino.
   4. Controle positivo (middlebox do E4).
   5. Checagens de sanidade.
 
@@ -141,6 +142,20 @@ def espacamento(linhas):
             "com intervalo de 50 ms ou mais"], out)
 
 
+def decisao(linhas):
+    print("## Momento da decisão do Traefik (do último segmento do ClientHello "
+          "até o SYN ao destino, ClientHello em 2 segmentos)\n")
+    out = []
+    g = agrupar([r for r in linhas if r["espera_upstream_ms"]
+                 and r["n_segmentos"] == "2"], "inspetor", "espacamento_ms")
+    for k in sorted(g, key=lambda k: (k[0], int(k[1]))):
+        v = [float(r["espera_upstream_ms"]) for r in g[k]]
+        out.append([k[0], k[1], len(v), num(min(v)), num(statistics.median(v)),
+                    num(max(v)), f"{sum(x < 0 for x in v)}/{len(v)}"])
+    tabela(["inspetor", "espaçamento (ms)", "conexões", "mínimo (ms)",
+            "mediana (ms)", "máximo (ms)", "SYN antes do último segmento"], out)
+
+
 def controle(linhas):
     print("## Controle positivo: middlebox do E4 no lugar do inspetor\n")
     out = []
@@ -183,20 +198,20 @@ def sanidade(linhas):
     # em dois casos. (a) Apos RST do inspetor. (b) Por conta propria: o
     # navegador abandona o primeiro handshake depois da resposta do servidor
     # (ERR_CERT_VERIFIER_CHANGED no registro de rede do navegador) e reconecta.
-    # No caso (b) a primeira conexao recebeu resposta e, havendo inspetor,
-    # todas as conexoes da medicao foram entregues ao mesmo destino.
+    # No caso (b) o inspetor nao enviou RST e, havendo inspetor, todas as
+    # conexoes da medicao foram entregues ao mesmo destino.
     multi = [r for r in linhas if r["n_fluxos_ch"] != "1"]
     apos_rst = [r for r in multi if r["cliente"] == "chromium"
                 and r["resultado"] == "conexao_reiniciada"]
     propria = [r for r in multi if r["cliente"] == "chromium"
                and r["resultado"] != "conexao_reiniciada"
-               and r["rst_do_inspetor"] == "0" and int(r["bytes_resposta"] or 0) > 0
+               and r["rst_do_inspetor"] == "0"
                and len(set(r["destino_upstream"].split("+"))) == 1]
     item(len(multi) == len(apos_rst) + len(propria),
          f"uma única conexão com ClientHello por medição em "
          f"{len(linhas) - len(multi)}/{len(linhas)}; nas outras {len(multi)}, o Chromium "
          f"refez a conexão após reinício pelo inspetor ({len(apos_rst)}) ou por conta "
-         f"própria, com a primeira conexão respondida ({len(propria)})")
+         f"própria, sem reinício e com o mesmo destino nas duas ({len(propria)})")
     for grupo in ("hibrido", "classico"):
         rs = [r for r in com_ch if r["grupo"] == grupo]
         for cli in sorted({r["cliente"] for r in rs}, key=ORDEM_CLIENTE.get):
@@ -253,6 +268,7 @@ def main():
     parte1([r for r in linhas if r["parte"] == "1"])
     parte2([r for r in linhas if r["parte"] == "2"])
     espacamento([r for r in linhas if r["parte"] == "2"])
+    decisao([r for r in linhas if r["parte"] == "2"])
     controle([r for r in linhas if r["parte"] == "controle"])
     sanidade(linhas)
 

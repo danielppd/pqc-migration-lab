@@ -1,10 +1,10 @@
 # Infra do E5: duas redes dedicadas ligadas por um conteiner roteador (enlace).
 #
 #   rede acesso  172.29.1.0/24: cliente (.20), enlace (.2)
-#   rede servico 172.29.0.0/24: enlace (.2), destinos, Traefik, controle
+#   rede servico 172.29.0.0/24: enlace (.2), destinos, inspetores, controle
 #
 #   Parte 1 (sem inspetor):  cliente --> enlace --> destino-alfa | destino-beta
-#   Parte 2 (com inspetor):  cliente --> enlace --> traefik-v3 | traefik-v2 --> destinos
+#   Parte 2 (com inspetor):  cliente --> enlace --> inspetor --> destinos
 #   Controle positivo:       cliente --> enlace --> controle-e4 (middlebox.py do E4) --> destino-alfa
 #
 # O enlace existe porque o espacamento entre os segmentos do ClientHello so
@@ -12,11 +12,21 @@
 # do proprio cliente a pilha TCP entrega o ClientHello a disciplina de fila
 # como um unico bloco, segmentado depois dela (ver scripts/rede.sh).
 #
-# Os contêineres do Traefik usam a imagem oficial sem alteracao, fixada por
-# tag. Cada um tem uma sonda (imagem do E5) que compartilha o mesmo namespace
+# Inspetores (Parte 2), todos com a imagem publicada pelo projeto, sem
+# alteracao, fixada por tag:
+#   traefik-*    roteador TCP HostSNI em passthrough; seis versoes, a mesma
+#                configuracao (traefik/)
+#   sniproxy-*   sniproxy (mosajjal), duas versoes, a mesma configuracao
+#   haproxy-*    HAProxy em modo TCP com req.ssl_sni; uma versao, tres
+#                configuracoes (haproxy/doc.cfg, sem-accept.cfg, relato.cfg)
+#   nginx        modulo stream com ssl_preread
+#   envoy        filtro de listener tls_inspector
+# Cada inspetor tem uma sonda (imagem do E5) que compartilha o mesmo namespace
 # de rede: e pela sonda que se ajusta MTU e offloads da interface do inspetor
 # e que se captura o trafego visto por ele. MTU, offloads e espacamento sao
 # aplicados em tempo de execucao (precisa de NET_ADMIN), como no E3 e no E4.
+# O nome de cada sonda e "sonda-" seguido do nome do inspetor, e os enderecos
+# dos inspetores estao repetidos em scripts/plano.py.
 
 x-ferramentas: &ferramentas
   build: .
@@ -30,18 +40,37 @@ x-ferramentas: &ferramentas
     - ./resultados:/e5/resultados
     - ../e4-fronteira-segmento/scripts/middlebox.py:/e5/e4/middlebox.py:ro
 
+x-traefik: &traefik
+  volumes:
+    - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+    - ./traefik/dinamico.yml:/etc/traefik/dinamico.yml:ro
+  depends_on: [destino-alfa, destino-beta, destino-padrao]
+
+x-sniproxy: &sniproxy
+  command: ["--config", "/sniproxy.yaml"]
+  tmpfs: [/tmp]         # a imagem nao tem /tmp, e o programa grava ali ao iniciar
+  volumes:
+    - ./sniproxy/sniproxy.yaml:/sniproxy.yaml:ro
+  depends_on: [destino-alfa, destino-beta, destino-padrao]
+
+x-haproxy: &haproxy
+  image: haproxy:3.4.9
+  depends_on: [destino-alfa, destino-beta, destino-padrao]
+
 services:
+  # Os apelidos alfa.e5.test e beta.e5.test existem so para o sniproxy, que
+  # descobre o destino resolvendo por DNS o nome lido no SNI.
   destino-alfa:
     <<: *ferramentas
     container_name: e5-destino-alfa
     command: ["bash", "scripts/servidor.sh", "alfa"]
-    networks: { servico: { ipv4_address: 172.29.0.11 } }
+    networks: { servico: { ipv4_address: 172.29.0.11, aliases: [alfa.e5.test] } }
 
   destino-beta:
     <<: *ferramentas
     container_name: e5-destino-beta
     command: ["bash", "scripts/servidor.sh", "beta"]
-    networks: { servico: { ipv4_address: 172.29.0.12 } }
+    networks: { servico: { ipv4_address: 172.29.0.12, aliases: [beta.e5.test] } }
 
   destino-padrao:
     <<: *ferramentas
@@ -49,35 +78,162 @@ services:
     command: ["bash", "scripts/servidor.sh", "padrao"]
     networks: { servico: { ipv4_address: 172.29.0.13 } }
 
-  traefik-v3:
+  # --- Traefik: v3.6.10 e v2.11.40 sao anteriores ao PR 12787; as demais,
+  #     posteriores (conferido no codigo de cada tag, ver README).
+  traefik-3.6.10:
+    <<: *traefik
+    image: traefik:v3.6.10
+    container_name: e5-traefik-3.6.10
+    networks: { servico: { ipv4_address: 172.29.0.34 } }
+  sonda-traefik-3.6.10:
+    <<: *ferramentas
+    container_name: e5-sonda-traefik-3.6.10
+    network_mode: "service:traefik-3.6.10"
+    depends_on: [traefik-3.6.10]
+
+  traefik-3.6.11:
+    <<: *traefik
+    image: traefik:v3.6.11
+    container_name: e5-traefik-3.6.11
+    networks: { servico: { ipv4_address: 172.29.0.35 } }
+  sonda-traefik-3.6.11:
+    <<: *ferramentas
+    container_name: e5-sonda-traefik-3.6.11
+    network_mode: "service:traefik-3.6.11"
+    depends_on: [traefik-3.6.11]
+
+  traefik-3.8.2:
+    <<: *traefik
     image: traefik:v3.8.2
-    container_name: e5-traefik-v3
-    volumes:
-      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
-      - ./traefik/dinamico.yml:/etc/traefik/dinamico.yml:ro
+    container_name: e5-traefik-3.8.2
     networks: { servico: { ipv4_address: 172.29.0.31 } }
-    depends_on: [destino-alfa, destino-beta, destino-padrao]
+  sonda-traefik-3.8.2:
+    <<: *ferramentas
+    container_name: e5-sonda-traefik-3.8.2
+    network_mode: "service:traefik-3.8.2"
+    depends_on: [traefik-3.8.2]
 
-  traefik-v2:
+  traefik-2.11.40:
+    <<: *traefik
+    image: traefik:v2.11.40
+    container_name: e5-traefik-2.11.40
+    networks: { servico: { ipv4_address: 172.29.0.36 } }
+  sonda-traefik-2.11.40:
+    <<: *ferramentas
+    container_name: e5-sonda-traefik-2.11.40
+    network_mode: "service:traefik-2.11.40"
+    depends_on: [traefik-2.11.40]
+
+  traefik-2.11.41:
+    <<: *traefik
+    image: traefik:v2.11.41
+    container_name: e5-traefik-2.11.41
+    networks: { servico: { ipv4_address: 172.29.0.37 } }
+  sonda-traefik-2.11.41:
+    <<: *ferramentas
+    container_name: e5-sonda-traefik-2.11.41
+    network_mode: "service:traefik-2.11.41"
+    depends_on: [traefik-2.11.41]
+
+  traefik-2.11.66:
+    <<: *traefik
     image: traefik:v2.11.66
-    container_name: e5-traefik-v2
-    volumes:
-      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
-      - ./traefik/dinamico.yml:/etc/traefik/dinamico.yml:ro
+    container_name: e5-traefik-2.11.66
     networks: { servico: { ipv4_address: 172.29.0.32 } }
+  sonda-traefik-2.11.66:
+    <<: *ferramentas
+    container_name: e5-sonda-traefik-2.11.66
+    network_mode: "service:traefik-2.11.66"
+    depends_on: [traefik-2.11.66]
+
+  # --- sniproxy (mosajjal): 2.4.1 anterior e 2.4.2 posterior a correcao do
+  #     relato 210.
+  sniproxy-2.4.1:
+    <<: *sniproxy
+    image: ghcr.io/mosajjal/sniproxy:v2.4.1
+    container_name: e5-sniproxy-2.4.1
+    networks: { servico: { ipv4_address: 172.29.0.41 } }
+  sonda-sniproxy-2.4.1:
+    <<: *ferramentas
+    container_name: e5-sonda-sniproxy-2.4.1
+    network_mode: "service:sniproxy-2.4.1"
+    depends_on: [sniproxy-2.4.1]
+
+  sniproxy-2.4.2:
+    <<: *sniproxy
+    image: ghcr.io/mosajjal/sniproxy:v2.4.2
+    container_name: e5-sniproxy-2.4.2
+    networks: { servico: { ipv4_address: 172.29.0.42 } }
+  sonda-sniproxy-2.4.2:
+    <<: *ferramentas
+    container_name: e5-sonda-sniproxy-2.4.2
+    network_mode: "service:sniproxy-2.4.2"
+    depends_on: [sniproxy-2.4.2]
+
+  # --- HAProxy: a mesma versao com tres configuracoes.
+  haproxy-doc:
+    <<: *haproxy
+    container_name: e5-haproxy-doc
+    volumes:
+      - ./haproxy/doc.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    networks: { servico: { ipv4_address: 172.29.0.51 } }
+  sonda-haproxy-doc:
+    <<: *ferramentas
+    container_name: e5-sonda-haproxy-doc
+    network_mode: "service:haproxy-doc"
+    depends_on: [haproxy-doc]
+
+  haproxy-sem-accept:
+    <<: *haproxy
+    container_name: e5-haproxy-sem-accept
+    volumes:
+      - ./haproxy/sem-accept.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    networks: { servico: { ipv4_address: 172.29.0.52 } }
+  sonda-haproxy-sem-accept:
+    <<: *ferramentas
+    container_name: e5-sonda-haproxy-sem-accept
+    network_mode: "service:haproxy-sem-accept"
+    depends_on: [haproxy-sem-accept]
+
+  haproxy-relato:
+    <<: *haproxy
+    container_name: e5-haproxy-relato
+    volumes:
+      - ./haproxy/relato.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      - ./haproxy/sni.map:/usr/local/etc/haproxy/sni.map:ro
+    networks: { servico: { ipv4_address: 172.29.0.53 } }
+  sonda-haproxy-relato:
+    <<: *ferramentas
+    container_name: e5-sonda-haproxy-relato
+    network_mode: "service:haproxy-relato"
+    depends_on: [haproxy-relato]
+
+  # --- nginx (stream, ssl_preread) e Envoy (tls_inspector).
+  nginx:
+    image: nginx:1.30.9
+    container_name: e5-nginx
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    networks: { servico: { ipv4_address: 172.29.0.61 } }
     depends_on: [destino-alfa, destino-beta, destino-padrao]
-
-  sonda-v3:
+  sonda-nginx:
     <<: *ferramentas
-    container_name: e5-sonda-v3
-    network_mode: "service:traefik-v3"
-    depends_on: [traefik-v3]
+    container_name: e5-sonda-nginx
+    network_mode: "service:nginx"
+    depends_on: [nginx]
 
-  sonda-v2:
+  envoy:
+    image: envoyproxy/envoy:v1.40.2
+    container_name: e5-envoy
+    volumes:
+      - ./envoy/envoy.yaml:/etc/envoy/envoy.yaml:ro
+    networks: { servico: { ipv4_address: 172.29.0.71 } }
+    depends_on: [destino-alfa, destino-beta, destino-padrao]
+  sonda-envoy:
     <<: *ferramentas
-    container_name: e5-sonda-v2
-    network_mode: "service:traefik-v2"
-    depends_on: [traefik-v2]
+    container_name: e5-sonda-envoy
+    network_mode: "service:envoy"
+    depends_on: [envoy]
 
   controle-e4:
     <<: *ferramentas
@@ -98,7 +254,7 @@ services:
     <<: *ferramentas
     container_name: e5-cliente
     networks: { acesso: { ipv4_address: 172.29.1.20 } }
-    depends_on: [enlace, traefik-v3, traefik-v2, controle-e4]
+    depends_on: [enlace]
 
 networks:
   acesso:

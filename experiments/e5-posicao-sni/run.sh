@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Orquestrador do E5 (roda NO HOST). Um comando reproduz o experimento:
 #
-#   1. sobe os conteineres (cliente, enlace, tres destinos, Traefik v3 e v2 com
+#   1. sobe os conteineres (cliente, enlace, tres destinos, os inspetores com
 #      suas sondas, controle positivo);
 #   2. desliga os offloads em todas as interfaces e grava o estado antes e depois;
 #   3. gera o plano com todas as condicoes em ordem aleatoria (semente gravada);
@@ -13,19 +13,21 @@
 # O QUE A MEDICAO REPRESENTA
 #   Parte 1: em qual segmento TCP cai a extensao server_name do ClientHello
 #   hibrido enviado por tres clientes reais, em tres MTUs de caminho.
-#   Parte 2: o que duas versoes do Traefik, com roteador TCP HostSNI em
-#   passthrough e configuracao padrao, fazem com essas mesmas conexoes, com o
-#   segundo segmento chegando logo apos o primeiro ou pelo menos 50 ms depois.
+#   Parte 2: o que cada inspetor (Traefik em seis versoes, sniproxy em duas,
+#   HAProxy em tres configuracoes, nginx e Envoy, todos roteando pelo SNI sem
+#   terminar o TLS) faz com essas mesmas conexoes, com o segundo segmento
+#   chegando logo apos o primeiro ou pelo menos 50 ms depois. A unidade e o
+#   primeiro ClientHello de cada medicao.
 #   Controles: grupo classico (X25519) e o middlebox.py do E4, cuja falha e
 #   conhecida de antemao e serve para mostrar que o arranjo detecta falha.
 #
 # O QUE NAO REPRESENTA
 #   Nao mede prevalencia de inspetores na Internet nem o comportamento de
-#   outros produtos ou de outras configuracoes do Traefik. Os tempos nao sao
-#   medida de latencia. A rede e uma ponte virtual do Docker em uma maquina so.
+#   outros produtos, versoes ou configuracoes. Os tempos nao sao medida de
+#   latencia. A rede e uma ponte virtual do Docker em uma maquina so.
 #
 # Uso:
-#   ./run.sh              piloto: 50 conexoes por condicao
+#   ./run.sh              50 conexoes por condicao
 #   ./run.sh REPS         REPS conexoes por condicao (ex.: ./run.sh 5)
 #   SEMENTE=123 ./run.sh  fixa a semente da ordem das condicoes
 #
@@ -39,18 +41,16 @@ SEMENTE="${SEMENTE:-$(date +%s)}"
 PORTA=4433
 R=resultados
 DESTINOS="destino-alfa destino-beta destino-padrao"
-REDE="cliente enlace $DESTINOS sonda-v3 sonda-v2 controle-e4"
+BASE="cliente enlace $DESTINOS"        # presentes em todas as condicoes
 
 dc() { docker compose "$@"; }
 no() { dc exec -T "$@" </dev/null; }   # executa em um conteiner sem consumir stdin
 
-ip_de() {
-  case "$1" in
-    traefik-v3) echo 172.29.0.31 ;;
-    traefik-v2) echo 172.29.0.32 ;;
-    controle-e4) echo 172.29.0.33 ;;
-  esac
-}
+# Inspetores e sondas saem do docker-compose.yml: cada inspetor tem uma sonda
+# chamada "sonda-" + nome do inspetor.
+SONDAS="$(dc config --services | grep '^sonda-' | sort)"
+INSPETORES="$(echo "$SONDAS" | sed 's/^sonda-//')"
+REDE="$BASE $SONDAS controle-e4"
 
 echo "== limpando resultados anteriores =="
 rm -rf "$R/bruto" "$R/pcap"
@@ -58,7 +58,10 @@ rm -f "$R"/conexoes.csv "$R"/plano.csv "$R"/ambiente.txt "$R"/tabelas.md \
       "$R"/offloads-antes-depois.txt
 mkdir -p "$R/bruto" "$R/pcap"
 
+# Conteineres novos a cada rodada: nenhuma conexao pendurada de uma rodada
+# anterior, e as sondas sempre no namespace de rede atual do seu inspetor.
 echo "== subindo conteineres =="
+dc down --remove-orphans >/dev/null 2>&1 || true
 dc up -d --build
 
 # ---------------------------------------------------------------------------
@@ -76,7 +79,12 @@ pronto() {  # $1 = ip
     -connect $1:$PORTA -servername alfa.e5.test -tls1_3 -groups X25519 -ign_eof 2>/dev/null \
     | grep -q destino="
 }
-for ip in 172.29.0.11 172.29.0.12 172.29.0.13 172.29.0.31 172.29.0.32; do
+# Plano: todas as condicoes, ordem embaralhada com a semente gravada. Vem antes
+# da espera porque traz o endereco de cada inspetor.
+no cliente python3 scripts/plano.py --semente "$SEMENTE" > "$R/plano.csv"
+TOTAL=$(($(wc -l < "$R/plano.csv") - 1))
+ALVOS="$(awk -F, 'NR > 1 && $3 == "2" {print $5}' "$R/plano.csv" | sort -u)"
+for ip in 172.29.0.11 172.29.0.12 172.29.0.13 $ALVOS; do
   for tentativa in $(seq 1 30); do
     pronto "$ip" && break
     [ "$tentativa" = 30 ] && { echo "sem resposta de $ip" >&2; exit 1; }
@@ -110,45 +118,53 @@ AMB="$R/ambiente.txt"
   echo "tcpdump=$(no cliente tcpdump --version 2>&1 | head -n1)"
   echo "iproute2=$(no cliente tc -V)"
   echo "python=$(no cliente python3 --version)"
-  for v in v3 v2; do
-    IMG="$(awk -v s="  traefik-$v:" '$0 == s {f=1} f && /image:/ {print $2; exit}' docker-compose.yml)"
-    echo "traefik_${v}_imagem=$IMG"
-    echo "traefik_${v}_digest=$(docker image inspect "$IMG" --format '{{index .RepoDigests 0}}')"
-    echo "traefik_${v}_versao=$(no "traefik-$v" traefik version | tr '\n' ' ')"
+  for i in $INSPETORES; do
+    IMG="$(docker inspect "e5-$i" --format '{{.Config.Image}}')"
+    echo "inspetor_${i}_imagem=$IMG"
+    echo "inspetor_${i}_digest=$(docker image inspect "$IMG" --format '{{index .RepoDigests 0}}')"
+    case "$i" in
+      traefik-*)  V="$(no "$i" traefik version 2>&1)" ;;
+      sniproxy-*) V="$(no "$i" /sniproxy --version 2>&1)" ;;
+      haproxy-*)  V="$(no "$i" haproxy -v 2>&1)" ;;
+      nginx)      V="$(no "$i" nginx -v 2>&1)" ;;
+      envoy)      V="$(no "$i" envoy --version 2>&1)" ;;
+      *)          V="" ;;
+    esac
+    echo "inspetor_${i}_versao=$(echo "$V" | tr -s '\n' ' ')"
   done
 } > "$AMB"
 echo "== ambiente salvo em $AMB =="
 
 # ---------------------------------------------------------------------------
-# 3) Plano: todas as condicoes, ordem embaralhada com a semente gravada.
+# 3) Laco das condicoes (o plano foi gerado antes da espera pelos inspetores).
 # ---------------------------------------------------------------------------
-no cliente python3 scripts/plano.py --semente "$SEMENTE" > "$R/plano.csv"
-TOTAL=$(($(wc -l < "$R/plano.csv") - 1))
 no cliente python3 scripts/extrair.py --cabecalho > "$R/conexoes.csv"
-
-# ---------------------------------------------------------------------------
-# 4) Laco das condicoes.
-# ---------------------------------------------------------------------------
 MTU_ATUAL=""
 ESP_ATUAL=""
-while IFS=, read -r ORDEM ID PARTE INSPETOR CLIENTE GRUPO MTU ESP <&3; do
+while IFS=, read -r ORDEM ID PARTE INSPETOR ALVO CLIENTE GRUPO MTU ESP <&3; do
   [ "$ORDEM" = "ordem" ] && continue
 
+  NOMES="alfa beta"
+  case "$INSPETOR" in
+    nenhum)      CAPTURA=cliente;           PONTO=cliente ;;
+    controle-e4) CAPTURA=controle-e4;       PONTO=inspetor; NOMES="alfa" ;;
+    *)           CAPTURA="sonda-$INSPETOR"; PONTO=inspetor ;;
+  esac
+
+  # MTU: cliente, enlace e destinos quando ela muda; o inspetor da condicao,
+  # sempre (os demais inspetores nao participam e ficam como estavam).
   if [ "$MTU" != "$MTU_ATUAL" ]; then
-    for c in $REDE; do no "$c" bash scripts/rede.sh mtu "$MTU"; done
+    for c in $BASE; do no "$c" bash scripts/rede.sh mtu "$MTU"; done
     MTU_ATUAL="$MTU"
   fi
+  [ "$CAPTURA" != "cliente" ] && no "$CAPTURA" bash scripts/rede.sh mtu "$MTU"
   if [ "$ESP" != "$ESP_ATUAL" ]; then
     no enlace bash scripts/rede.sh espacar "$ESP"
     ESP_ATUAL="$ESP"
   fi
 
-  NOMES="alfa beta"
   case "$INSPETOR" in
-    nenhum)      CAPTURA=cliente;     PONTO=cliente;  ALVO="" ;;
-    traefik-v3)  CAPTURA=sonda-v3;    PONTO=inspetor; ALVO="$(ip_de "$INSPETOR")" ;;
-    traefik-v2)  CAPTURA=sonda-v2;    PONTO=inspetor; ALVO="$(ip_de "$INSPETOR")" ;;
-    controle-e4) CAPTURA=controle-e4; PONTO=inspetor; ALVO="$(ip_de "$INSPETOR")"; NOMES="alfa"
+    controle-e4)
       # Controle positivo: o middlebox do E4, sem alteracao, com o MSS da MTU
       # da condicao (MTU - 40), repassando ao destino alfa.
       dc exec -d controle-e4 python3 /e5/e4/middlebox.py --listen "0.0.0.0:$PORTA" \
@@ -184,7 +200,7 @@ while IFS=, read -r ORDEM ID PARTE INSPETOR CLIENTE GRUPO MTU ESP <&3; do
 done 3< "$R/plano.csv"
 
 # ---------------------------------------------------------------------------
-# 5) Estado final da rede (prova de que os offloads ficaram desligados) e
+# 4) Estado final da rede (prova de que os offloads ficaram desligados) e
 #    volta a MTU 1500 sem espacamento.
 # ---------------------------------------------------------------------------
 {

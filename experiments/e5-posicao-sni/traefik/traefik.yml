@@ -1,4 +1,4 @@
-# Configuracao estatica do Traefik (a mesma para a v3 e para a v2).
+# Configuracao estatica do Traefik (a mesma para todas as versoes medidas).
 # Um ponto de entrada TCP e o provedor de arquivo para a configuracao dinamica.
 # Nenhum tempo limite, buffer ou opcao de TLS foi alterado: valem os padroes
 # de cada versao. Referencias no README.

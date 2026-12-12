@@ -1,0 +1,34 @@
+# Configuracao do sniproxy (mosajjal), a mesma para a 2.4.1 e a 2.4.2.
+# O sniproxy le o SNI do ClientHello, resolve o nome por DNS e abre a conexao
+# ao endereco resolvido, na mesma porta em que escuta. Nao ha rota padrao: sem
+# SNI legivel a conexao e encerrada.
+#
+# Cinco chaves saem do padrao, nenhuma ligada a leitura do ClientHello:
+#   bind_https           porta 4433, a mesma dos destinos (o padrao e 443);
+#   upstream_dns         DNS interno do Docker, que resolve alfa.e5.test e
+#                        beta.e5.test para os destinos (apelidos de rede no
+#                        docker-compose.yml); o padrao e um DNS publico;
+#   public_ipv4          endereco de documentacao (RFC 5737); sem ele o
+#                        programa consulta um servico externo ao iniciar;
+#   preferred_version    ipv4only: a rede do laboratorio so tem IPv4, e sem
+#                        isso o programa exige um endereco IPv6 publico;
+#   allow_conn_to_local  o padrao recusa destino em endereco privado (RFC
+#                        1918), e os destinos do laboratorio sao privados.
+# As listas de controle de acesso ficam desligadas, como no padrao.
+general:
+  upstream_dns: udp://127.0.0.11:53
+  bind_https: "0.0.0.0:4433"
+  public_ipv4: 192.0.2.1
+  preferred_version: ipv4only
+  allow_conn_to_local: true
+  log_level: info
+
+acl:
+  geoip:
+    enabled: false
+  domain:
+    enabled: false
+  cidr:
+    enabled: false
+  override:
+    enabled: false

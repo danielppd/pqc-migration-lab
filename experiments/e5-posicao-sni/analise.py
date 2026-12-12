@@ -329,6 +329,16 @@ def sanidade(linhas):
          f"Chromium ({len(nao_chromium)} de outro cliente), a nova conexão veio depois de "
          f"uma primeira conexão sem rota correta ({len(apos_falha)}) ou por conta própria "
          f"do navegador, com a primeira já em rota correta ({len(propria)})")
+    # Primeira conexao fechada pelo proprio cliente antes de qualquer resposta
+    # e antes de qualquer termino pelo inspetor: fica na classe "outro" e nao
+    # conta como falha do inspetor.
+    abandono = [r for r in linhas if r["resultado"] == "outro"
+                and r["primeiro_termino"] == "cliente"]
+    onde = ", ".join(sorted({f"{r['inspetor']} {r['cliente']} MTU {r['mtu']} "
+                             f"espaçamento {r['espacamento_ms']}" for r in abandono}))
+    item(all(r["cliente"] == "chromium" for r in abandono),
+         f"primeira conexão fechada pelo próprio cliente antes de qualquer resposta "
+         f"(classe outro): {len(abandono)}" + (f" ({onde})" if onde else ""))
     for grupo in ("hibrido", "classico"):
         rs = [r for r in com_ch if r["grupo"] == grupo]
         for cli in sorted({r["cliente"] for r in rs}, key=ORDEM_CLIENTE.get):

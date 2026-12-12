@@ -47,14 +47,18 @@ RESULTADO (unidade: o PRIMEIRO ClientHello de cada medicao)
     - o inspetor repassou o ClientHello a um destino e bytes de resposta
       voltaram ao cliente: rota_correta (destino do nome pedido), rota_padrao
       (destino padrao) ou outra_rota (destino de outro nome);
-    - nenhum byte de resposta e o inspetor terminou a conexao: o primeiro
-      sinal de termino que ele enviou decide entre conexao_reiniciada (RST) e
-      conexao_encerrada (FIN). Depois de um FIN, os segmentos que o cliente
-      ainda envia recebem RST do kernel do inspetor; isso continua sendo
-      conexao_encerrada, porque quem terminou foi o programa, com FIN;
-    - nenhum byte de resposta, nenhum termino pelo inspetor, e o cliente
-      desistiu por tempo: tempo_esgotado;
-    - qualquer outro caso: outro.
+    - nenhum byte de resposta e o inspetor terminou a conexao antes de o
+      cliente enviar FIN ou RST: o primeiro sinal de termino que ele enviou
+      decide entre conexao_reiniciada (RST) e conexao_encerrada (FIN). Depois
+      de um FIN, os segmentos que o cliente ainda envia recebem RST do kernel
+      do inspetor; isso continua sendo conexao_encerrada, porque quem terminou
+      foi o programa, com FIN;
+    - nenhum byte de resposta, o inspetor nao terminou a conexao primeiro, e
+      o cliente desistiu por tempo: tempo_esgotado;
+    - qualquer outro caso: outro. Entra aqui a conexao que o proprio cliente
+      fechou antes de qualquer resposta (primeiro_termino = cliente), como
+      faz o Chromium quando abandona uma conexao e abre outra; o FIN que o
+      inspetor devolve depois disso nao e termino pelo inspetor.
   conexao_encerrada foi separada de "outro" porque apareceu como o modo de
   falha de dois inspetores; o cliente a percebe como fim inesperado da
   conexao, ou como reinicio se escrever depois do FIN.
@@ -94,7 +98,8 @@ COLUNAS = [
     "sni_segmento", "sni_fora_1o_seg", "sni_nome", "key_share_antes_sni",
     "key_share_grupos", "ofereceu_mlkem", "n_extensoes", "ordem_extensoes",
     "intervalo_seg2_ms", "espera_upstream_ms", "destino_1a_conexao",
-    "destino_upstream", "rst_do_inspetor", "fin_do_inspetor", "bytes_resposta",
+    "destino_upstream", "rst_do_inspetor", "fin_do_inspetor",
+    "primeiro_termino", "bytes_resposta",
     "resultado_cliente", "detalhe_cliente", "salva_por_nova_tentativa",
     "resultado", "confere_tshark",
 ]
@@ -137,6 +142,7 @@ def resumir_fluxo(pacotes):
             dados.setdefault(off, (p["t"], p["dados"]))
     volta = [p for p in pacotes if p["src"] != origem]
     ini = dados[0][1] if 0 in dados else b""
+    fim = next((p for p in pacotes if p["flags"] & 0x05), None)
     return {
         "origem": origem, "destino": syn["dst"], "t_syn": syn["t"],
         "dados": dados,
@@ -145,9 +151,11 @@ def resumir_fluxo(pacotes):
                    else None),
         "rst_volta": any(p["flags"] & 0x04 for p in volta),
         "fin_volta": any(p["flags"] & 0x01 for p in volta),
-        # primeiro sinal de termino vindo do outro lado: "fin", "rst" ou ""
-        "termino": next(("rst" if p["flags"] & 0x04 else "fin" for p in volta
-                         if p["flags"] & 0x05), ""),
+        # primeiro FIN ou RST do fluxo: "fin" ou "rst" quando vem do outro
+        # lado, "cliente" quando quem abriu o fluxo terminou primeiro, "" se
+        # nao houve termino na captura
+        "termino": ("" if fim is None else "cliente" if fim["src"] == origem
+                    else "rst" if fim["flags"] & 0x04 else "fin"),
         "bytes_volta": sum(p["len"] for p in volta),
     }
 
@@ -312,6 +320,7 @@ def main():
             linha.update(ch)
             linha["rst_do_inspetor"] = 1 if f["rst_volta"] else 0
             linha["fin_do_inspetor"] = 1 if f["fin_volta"] else 0
+            linha["primeiro_termino"] = f["termino"]
             linha["bytes_resposta"] = f["bytes_volta"]
             if args.inspetor != "nenhum":
                 # conexao aberta pelo inspetor para ESTE ClientHello

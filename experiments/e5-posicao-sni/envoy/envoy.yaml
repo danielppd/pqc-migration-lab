@@ -1,0 +1,70 @@
+# Envoy com o filtro de listener tls_inspector: o filtro le o SNI do
+# ClientHello e a cadeia de filtros e escolhida por server_names, como descrito
+# na documentacao do tls_inspector. Cada cadeia so repassa os bytes (tcp_proxy)
+# ao destino do nome; a cadeia padrao leva ao destino "padrao". O filtro esta
+# com os valores padrao (nenhum tamanho de buffer ou tempo limite alterado).
+static_resources:
+  listeners:
+    - name: tls
+      address:
+        socket_address: { address: 0.0.0.0, port_value: 4433 }
+      listener_filters:
+        - name: envoy.filters.listener.tls_inspector
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
+      filter_chains:
+        - filter_chain_match:
+            server_names: ["alfa.e5.test"]
+          filters:
+            - name: envoy.filters.network.tcp_proxy
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+                stat_prefix: alfa
+                cluster: alfa
+        - filter_chain_match:
+            server_names: ["beta.e5.test"]
+          filters:
+            - name: envoy.filters.network.tcp_proxy
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+                stat_prefix: beta
+                cluster: beta
+      default_filter_chain:
+        filters:
+          - name: envoy.filters.network.tcp_proxy
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+              stat_prefix: padrao
+              cluster: padrao
+
+  clusters:
+    - name: alfa
+      type: STATIC
+      connect_timeout: 5s
+      load_assignment:
+        cluster_name: alfa
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: 172.29.0.11, port_value: 4433 }
+    - name: beta
+      type: STATIC
+      connect_timeout: 5s
+      load_assignment:
+        cluster_name: beta
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: 172.29.0.12, port_value: 4433 }
+    - name: padrao
+      type: STATIC
+      connect_timeout: 5s
+      load_assignment:
+        cluster_name: padrao
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: 172.29.0.13, port_value: 4433 }

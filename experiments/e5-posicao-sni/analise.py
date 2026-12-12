@@ -6,10 +6,12 @@ Le resultados/conexoes.csv (uma linha por conexao) e imprime, em Markdown:
   1. Parte 1: por cliente e MTU, tamanho do ClientHello, segmentos TCP e a
      proporcao de conexoes com o server_name fora do primeiro segmento, com
      intervalo de Wilson de 95%.
-  2. Parte 2: resultado por condicao sob o Traefik e o cruzamento do resultado
-     com a posicao do server_name da mesma conexao.
+  2. Parte 2, por inspetor: resumo, cruzamento do resultado com a posicao do
+     server_name e com o espacamento (proporcao de rota correta com intervalo
+     de Wilson por celula), controle classico, novas tentativas do Chromium e
+     o detalhe por condicao. A unidade e o primeiro ClientHello de cada medicao.
   3. Comprovacao do espacamento entre o primeiro e o segundo segmento, e o
-     momento em que o Traefik abre a conexao ao destino.
+     momento em que cada inspetor abre a conexao ao destino.
   4. Controle positivo (middlebox do E4).
   5. Checagens de sanidade.
 
@@ -26,8 +28,21 @@ import sys
 from collections import Counter, defaultdict
 
 RESULTADOS = ["rota_correta", "rota_padrao", "outra_rota",
-              "conexao_reiniciada", "tempo_esgotado", "outro"]
+              "conexao_reiniciada", "conexao_encerrada", "tempo_esgotado", "outro"]
 ORDEM_CLIENTE = {"openssl": 0, "curl": 1, "chromium": 2}
+INSPETORES = ["traefik-3.6.10", "traefik-3.6.11", "traefik-3.8.2",
+              "traefik-2.11.40", "traefik-2.11.41", "traefik-2.11.66",
+              "sniproxy-2.4.1", "sniproxy-2.4.2", "haproxy-doc",
+              "haproxy-sem-accept", "haproxy-relato", "nginx", "envoy"]
+CAB_RESULTADOS = ["rota correta", "rota padrão", "outra rota",
+                  "reiniciada (RST)", "encerrada (FIN)", "tempo esgotado", "outro"]
+# O cliente nao distingue bem os dois modos de termino pelo inspetor: apos um
+# FIN ele ve fim inesperado ("outro") ou, se ainda escrever, reinicio.
+TERMINO = {"conexao_reiniciada", "conexao_encerrada", "outro"}
+
+
+def ordem_insp(nome):
+    return (INSPETORES.index(nome) if nome in INSPETORES else len(INSPETORES), nome)
 
 
 def wilson(suc, n, z=1.96):
@@ -100,31 +115,117 @@ def parte1(linhas):
             "ordens distintas"], out)
 
 
+def corretas(rs):
+    return sum(r["resultado"] == "rota_correta" for r in rs)
+
+
+def celula(rs):
+    """k/n de rota correta com a proporcao e o intervalo de Wilson."""
+    if not rs:
+        return "sem conexões"
+    k, n = corretas(rs), len(rs)
+    p, lo, hi = wilson(k, n)
+    return f"{k}/{n} = {num(p)} ({num(lo)} a {num(hi)})"
+
+
+def posicao(r):
+    """Posicao do server_name para o cruzamento: primeiro | segundo | atravessa,
+    com o caso de ClientHello em um unico segmento separado."""
+    if r["n_segmentos"] == "1":
+        return "primeiro (ClientHello em 1 segmento)"
+    return r["sni_segmento"] or "sem ClientHello"
+
+
 def parte2(linhas):
-    print("## Parte 2: resultado por condição, com Traefik (captura no inspetor)\n")
+    hib = [r for r in linhas if r["grupo"] == "hibrido"]
+    multi = [r for r in hib if r["n_segmentos"] not in ("", "1")]
+
+    print("## Parte 2: resumo por inspetor (primeiro ClientHello de cada medição)\n")
+    out = []
+    for insp in sorted({r["inspetor"] for r in linhas}, key=ordem_insp):
+        do_insp = [r for r in linhas if r["inspetor"] == insp]
+        for rotulo, rs in (
+                ("clássico", [r for r in do_insp if r["grupo"] == "classico"]),
+                ("híbrido, 1 segmento", [r for r in do_insp if r["grupo"] == "hibrido"
+                                         and r["n_segmentos"] == "1"]),
+                ("híbrido, 2 ou mais segmentos", [r for r in do_insp if r in multi])):
+            if rs:
+                out.append([insp, rotulo, len(rs)] + contagens(rs))
+    tabela(["inspetor", "ClientHello", "n"] + CAB_RESULTADOS, out)
+
+    print("## Parte 2: proporção de rota correta por posição do server_name e "
+          "espaçamento (ClientHello híbrido em 2 ou mais segmentos)\n")
+    print("Cada célula traz rota correta/n = proporção (intervalo de Wilson de 95%). "
+          "\"Fora\" reúne server_name no segundo segmento e atravessando a fronteira.\n")
+    out = []
+    for insp in sorted({r["inspetor"] for r in multi}, key=ordem_insp):
+        rs = [r for r in multi if r["inspetor"] == insp]
+        linha = [insp]
+        for f in ("0", "1"):
+            for esp in ("0", "55"):
+                linha.append(celula([r for r in rs if r["sni_fora_1o_seg"] == f
+                                     and r["espacamento_ms"] == esp]))
+        out.append(linha)
+    tabela(["inspetor", "SNI no 1º seg, sem espaçamento", "SNI no 1º seg, 55 ms",
+            "SNI fora do 1º seg, sem espaçamento", "SNI fora do 1º seg, 55 ms"], out)
+
+    print("## Parte 2: resultado cruzado com a posição do server_name e o "
+          "espaçamento (ClientHello híbrido)\n")
+    out = []
+    g = defaultdict(list)
+    for r in hib:
+        g[(r["inspetor"], r["espacamento_ms"], posicao(r))].append(r)
+    for k in sorted(g, key=lambda k: (ordem_insp(k[0]), int(k[1]), k[2])):
+        rs = g[k]
+        p, lo, hi = wilson(corretas(rs), len(rs))
+        out.append([k[0], k[1], k[2], len(rs)] + contagens(rs)
+                   + [num(p), f"{num(lo)} a {num(hi)}"])
+    tabela(["inspetor", "espaçamento (ms)", "posição do SNI", "n"] + CAB_RESULTADOS
+           + ["proporção de rota correta", "Wilson 95%"], out)
+
+    print("## Parte 2: controle clássico (X25519) por inspetor\n")
+    out = []
+    g = agrupar([r for r in linhas if r["grupo"] == "classico"],
+                "inspetor", "espacamento_ms")
+    for k in sorted(g, key=lambda k: (ordem_insp(k[0]), int(k[1]))):
+        rs = g[k]
+        p, lo, hi = wilson(corretas(rs), len(rs))
+        out.append(list(k) + [len(rs), dist(r["n_segmentos"] for r in rs)]
+                   + contagens(rs) + [num(p), f"{num(lo)} a {num(hi)}"])
+    tabela(["inspetor", "espaçamento (ms)", "n", "segmentos (conexões)"]
+           + CAB_RESULTADOS + ["proporção de rota correta", "Wilson 95%"], out)
+
+    print("## Parte 2: novas tentativas do Chromium\n")
+    print("A unidade de análise é a primeira conexão. Esta tabela mostra, à parte, "
+          "quantas navegações terminaram com a resposta do destino pedido só por "
+          "causa de uma nova conexão aberta pelo próprio navegador.\n")
+    out = []
+    g = agrupar([r for r in linhas if r["cliente"] == "chromium"],
+                "inspetor", "espacamento_ms")
+    for k in sorted(g, key=lambda k: (ordem_insp(k[0]), int(k[1]))):
+        rs = g[k]
+        falhou = [r for r in rs if r["resultado"] != "rota_correta"]
+        salvas = sum(r["salva_por_nova_tentativa"] == "1" for r in falhou)
+        final_ok = sum(r["resultado_cliente"] == "destino:" + r["nome_pedido"] for r in rs)
+        out.append(list(k) + [len(rs), corretas(rs), len(falhou), salvas,
+                              len(falhou) - salvas, f"{final_ok}/{len(rs)}",
+                              sum(r["n_fluxos_ch"] not in ("0", "1") for r in rs)])
+    tabela(["inspetor", "espaçamento (ms)", "navegações",
+            "1ª conexão com rota correta", "1ª conexão sem rota correta",
+            "dessas, terminaram bem pela nova tentativa",
+            "dessas, terminaram em erro", "navegações que terminaram bem",
+            "navegações com mais de um ClientHello"], out)
+
+    print("## Parte 2: resultado por condição (captura no inspetor)\n")
     out = []
     g = agrupar(linhas, "inspetor", "cliente", "grupo", "mtu", "espacamento_ms")
-    for k in sorted(g, key=lambda k: (k[0], ORDEM_CLIENTE[k[1]], k[2] != "hibrido",
-                                      -int(k[3]), int(k[4]))):
+    for k in sorted(g, key=lambda k: (ordem_insp(k[0]), ORDEM_CLIENTE[k[1]],
+                                      k[2] != "hibrido", -int(k[3]), int(k[4]))):
         rs = g[k]
         out.append(list(k) + [len(rs)] + contagens(rs)
                    + [dist(r["n_segmentos"] for r in rs), f"{fora(rs)}/{len(rs)}"])
-    tabela(["inspetor", "cliente", "grupo", "MTU", "espaçamento (ms)", "n",
-            "rota correta", "rota padrão", "outra rota", "reiniciada",
-            "tempo esgotado", "outro", "segmentos (conexões)",
-            "SNI fora do 1º seg"], out)
-
-    print("## Parte 2: resultado cruzado com a posição do server_name "
-          "(ClientHello híbrido)\n")
-    out = []
-    hib = [r for r in linhas if r["grupo"] == "hibrido"]
-    g = agrupar(hib, "inspetor", "espacamento_ms", "sni_segmento")
-    for k in sorted(g, key=lambda k: (k[0], int(k[1]), k[2])):
-        rs = g[k]
-        out.append([k[0], k[1], k[2] or "sem ClientHello", len(rs)] + contagens(rs))
-    tabela(["inspetor", "espaçamento (ms)", "posição do SNI", "n",
-            "rota correta", "rota padrão", "outra rota", "reiniciada",
-            "tempo esgotado", "outro"], out)
+    tabela(["inspetor", "cliente", "grupo", "MTU", "espaçamento (ms)", "n"]
+           + CAB_RESULTADOS + ["segmentos (conexões)", "SNI fora do 1º seg"], out)
 
 
 def espacamento(linhas):
@@ -133,7 +234,7 @@ def espacamento(linhas):
     out = []
     g = agrupar([r for r in linhas if r["intervalo_seg2_ms"]],
                 "inspetor", "espacamento_ms")
-    for k in sorted(g, key=lambda k: (k[0], int(k[1]))):
+    for k in sorted(g, key=lambda k: (ordem_insp(k[0]), int(k[1]))):
         v = [float(r["intervalo_seg2_ms"]) for r in g[k]]
         out.append([k[0], k[1], len(v), num(min(v)), num(statistics.median(v)),
                     num(max(v)), f"{sum(x >= 50 for x in v)}/{len(v)}"])
@@ -143,16 +244,23 @@ def espacamento(linhas):
 
 
 def decisao(linhas):
-    print("## Momento da decisão do Traefik (do último segmento do ClientHello "
-          "até o SYN ao destino, ClientHello em 2 segmentos)\n")
+    print("## Momento da decisão do inspetor (do último segmento do ClientHello "
+          "até o SYN ao destino, ClientHello em 2 ou mais segmentos)\n")
+    print("Valor negativo: o inspetor abriu a conexão ao destino antes de o "
+          "ClientHello chegar inteiro. Só entram as conexões em que o ClientHello "
+          "foi repassado a algum destino.\n")
     out = []
-    g = agrupar([r for r in linhas if r["espera_upstream_ms"]
-                 and r["n_segmentos"] == "2"], "inspetor", "espacamento_ms")
-    for k in sorted(g, key=lambda k: (k[0], int(k[1]))):
-        v = [float(r["espera_upstream_ms"]) for r in g[k]]
-        out.append([k[0], k[1], len(v), num(min(v)), num(statistics.median(v)),
-                    num(max(v)), f"{sum(x < 0 for x in v)}/{len(v)}"])
-    tabela(["inspetor", "espaçamento (ms)", "conexões", "mínimo (ms)",
+    multi = [r for r in linhas if r["n_segmentos"] not in ("", "1")]
+    g = agrupar(multi, "inspetor", "espacamento_ms")
+    for k in sorted(g, key=lambda k: (ordem_insp(k[0]), int(k[1]))):
+        v = [float(r["espera_upstream_ms"]) for r in g[k] if r["espera_upstream_ms"]]
+        if v:
+            out.append([k[0], k[1], len(g[k]), len(v), num(min(v)),
+                        num(statistics.median(v)), num(max(v)),
+                        f"{sum(x < 0 for x in v)}/{len(v)}"])
+        else:
+            out.append([k[0], k[1], len(g[k]), 0, "NA", "NA", "NA", "NA"])
+    tabela(["inspetor", "espaçamento (ms)", "conexões", "repassadas", "mínimo (ms)",
             "mediana (ms)", "máximo (ms)", "SYN antes do último segmento"], out)
 
 
@@ -172,17 +280,28 @@ def controle(linhas):
             "rota correta", "reiniciada", "outro"], out)
 
 
+def pelo_cliente(r):
+    """Resultado que se deduz so do que o cliente observou (conferencia)."""
+    rc = r["resultado_cliente"]
+    if rc.startswith("destino:"):
+        d = rc.split(":", 1)[1]
+        return ("rota_correta" if d == r["nome_pedido"] else
+                "rota_padrao" if d == "padrao" else "outra_rota")
+    return {"resposta_sem_destino": "rota_padrao",
+            "certificado_inesperado": "rota_padrao",
+            "reiniciada": "conexao_reiniciada",
+            "tempo_esgotado": "tempo_esgotado"}.get(rc, "outro")
+
+
 def sanidade(linhas):
     print("## Checagens de sanidade\n")
 
     def item(ok, texto):
         print(f"- [{'OK' if ok else 'FALHA'}] {texto}")
 
-    def corretas(rs):
-        return sum(r["resultado"] == "rota_correta" for r in rs)
-
     com_ch = [r for r in linhas if r["ch_bytes"]]
-    traefik = [r for r in linhas if r["parte"] == "2"]
+    p2 = [r for r in linhas if r["parte"] == "2"]
+    insp = [r for r in linhas if r["parte"] in ("2", "controle")]
     ctrl = [r for r in linhas if r["parte"] == "controle"]
 
     tam = Counter(len(v) for v in agrupar(
@@ -195,23 +314,21 @@ def sanidade(linhas):
     item(not ruim, f"leitura própria do ClientHello confere com o dissector do tshark "
                    f"em {len(com_ch) - len(ruim)}/{len(com_ch)} conexões")
     # Mais de um ClientHello na mesma medicao: so o Chromium refaz a conexao,
-    # em dois casos. (a) Apos RST do inspetor. (b) Por conta propria: o
-    # navegador abandona o primeiro handshake depois da resposta do servidor
-    # (ERR_CERT_VERIFIER_CHANGED no registro de rede do navegador) e reconecta.
-    # No caso (b) o inspetor nao enviou RST e, havendo inspetor, todas as
-    # conexoes da medicao foram entregues ao mesmo destino.
-    multi = [r for r in linhas if r["n_fluxos_ch"] != "1"]
-    apos_rst = [r for r in multi if r["cliente"] == "chromium"
-                and r["resultado"] == "conexao_reiniciada"]
-    propria = [r for r in multi if r["cliente"] == "chromium"
-               and r["resultado"] != "conexao_reiniciada"
-               and r["rst_do_inspetor"] == "0"
-               and len(set(r["destino_upstream"].split("+"))) == 1]
-    item(len(multi) == len(apos_rst) + len(propria),
+    # em dois casos. (a) A primeira conexao nao chegou ao destino pedido.
+    # (b) Por conta propria: o navegador abandona o primeiro handshake depois
+    # da resposta do servidor (ERR_CERT_VERIFIER_CHANGED no registro de rede
+    # do navegador) e reconecta; nesse caso a primeira conexao teve rota
+    # correta e o inspetor nao enviou RST.
+    multi = [r for r in linhas if r["n_fluxos_ch"] not in ("0", "1")]
+    nao_chromium = [r for r in multi if r["cliente"] != "chromium"]
+    apos_falha = [r for r in multi if r["resultado"] != "rota_correta"]
+    propria = [r for r in multi if r["resultado"] == "rota_correta"]
+    item(not nao_chromium,
          f"uma única conexão com ClientHello por medição em "
-         f"{len(linhas) - len(multi)}/{len(linhas)}; nas outras {len(multi)}, o Chromium "
-         f"refez a conexão após reinício pelo inspetor ({len(apos_rst)}) ou por conta "
-         f"própria, sem reinício e com o mesmo destino nas duas ({len(propria)})")
+         f"{len(linhas) - len(multi)}/{len(linhas)}; nas outras {len(multi)}, todas do "
+         f"Chromium ({len(nao_chromium)} de outro cliente), a nova conexão veio depois de "
+         f"uma primeira conexão sem rota correta ({len(apos_falha)}) ou por conta própria "
+         f"do navegador, com a primeira já em rota correta ({len(propria)})")
     for grupo in ("hibrido", "classico"):
         rs = [r for r in com_ch if r["grupo"] == grupo]
         for cli in sorted({r["cliente"] for r in rs}, key=ORDEM_CLIENTE.get):
@@ -228,12 +345,9 @@ def sanidade(linhas):
     item(corretas(p1) == len(p1),
          f"Parte 1: handshake completo com o destino pedido em "
          f"{corretas(p1)}/{len(p1)} conexões")
-    cl = [r for r in traefik if r["grupo"] == "classico"]
-    item(corretas(cl) == len(cl),
-         f"controle clássico sob o Traefik: rota correta em {corretas(cl)}/{len(cl)} conexões")
-    e50 = [float(r["intervalo_seg2_ms"]) for r in traefik
+    e50 = [float(r["intervalo_seg2_ms"]) for r in p2
            if r["espacamento_ms"] != "0" and r["intervalo_seg2_ms"]]
-    e0 = [float(r["intervalo_seg2_ms"]) for r in traefik
+    e0 = [float(r["intervalo_seg2_ms"]) for r in p2
           if r["espacamento_ms"] == "0" and r["intervalo_seg2_ms"]]
     if e50:
         item(min(e50) >= 50, f"com espaçamento, intervalo de pelo menos 50 ms: menor observado "
@@ -241,10 +355,20 @@ def sanidade(linhas):
     if e0:
         item(max(e0) < 50, f"sem espaçamento: maior intervalo observado "
                            f"{num(max(e0))} ms em {len(e0)} conexões")
-    div = [r for r in traefik if r["resultado_cliente"].startswith("destino:")
-           and set(r["destino_upstream"].split("+")) != {r["resultado_cliente"].split(":")[1]}]
-    item(not div, f"destino lido pelo cliente igual ao destino da conexão aberta pelo "
-                  f"Traefik no pcap ({len(div)} divergências)")
+    # O resultado vem do pcap; nas medicoes com uma unica conexao ele precisa
+    # coincidir com o que o cliente observou.
+    unica = [r for r in insp if r["n_fluxos_ch"] == "1"]
+    div = [r for r in unica if pelo_cliente(r) != r["resultado"]
+           and not (pelo_cliente(r) in TERMINO and r["resultado"] in TERMINO)]
+    item(not div, f"medições com uma única conexão: resultado tirado do pcap compatível "
+                  f"com o observado pelo cliente em {len(unica) - len(div)}/{len(unica)}"
+         + ("" if not div else "; divergências: "
+            + dist(f"{r['inspetor']} {r['resultado']} x {r['resultado_cliente']}" for r in div)))
+    sem_par = [r for r in insp if r["bytes_resposta"] not in ("", "0")
+               and not r["destino_1a_conexao"]]
+    item(not sem_par, f"toda primeira conexão com bytes de resposta tem a conexão do "
+                      f"inspetor ao destino identificada pelo random do ClientHello "
+                      f"({len(sem_par)} sem identificação)")
     c_cl = [r for r in ctrl if r["grupo"] == "classico"]
     c_1 = [r for r in ctrl if r["grupo"] == "hibrido" and r["n_segmentos"] == "1"]
     c_2 = [r for r in ctrl if r["grupo"] == "hibrido" and r["n_segmentos"] not in ("", "1")]

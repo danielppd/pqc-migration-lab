@@ -15,16 +15,17 @@ O QUE E MEDIDO, POR CONEXAO
   - ordem das extensoes, grupos do key_share, se o key_share vem antes do
     server_name e se o grupo X25519MLKEM768 (0x11EC) foi oferecido;
   - intervalo entre a chegada do primeiro e do segundo segmento do ClientHello;
-  - na Parte 2, para qual destino o inspetor abriu conexao, se o inspetor
-    enviou RST ao cliente e quantos bytes de resposta chegaram ao cliente;
+  - na Parte 2, para qual destino o inspetor repassou ESTE ClientHello
+    (destino_1a_conexao), se o inspetor enviou RST ou FIN ao cliente e quantos
+    bytes de resposta chegaram ao cliente;
   - na Parte 2, quanto tempo depois da chegada do ULTIMO segmento do
     ClientHello o inspetor enviou o SYN ao destino (espera_upstream_ms). Valor
-    negativo indicaria decisao tomada antes de o ClientHello estar completo.
+    negativo indica decisao tomada antes de o ClientHello estar completo.
 
 O QUE NAO E MEDIDO
-  - nada do conteudo cifrado; o destino que atendeu vem do que o cliente leu
-    (resultado_cliente) e e conferido com o destino da conexao aberta pelo
-    inspetor (destino_upstream);
+  - nada do conteudo cifrado; o destino vem da conexao que o inspetor abriu
+    (endereco de destino no pcap) e e conferido com o que o cliente leu
+    (resultado_cliente);
   - ClientHello dividido em mais de um registro TLS nao e tratado (nenhum dos
     tres clientes faz isso); se ocorrer, a linha sai sem posicao do SNI.
 
@@ -35,15 +36,34 @@ COMO AS CONEXOES SAO CASADAS
   e o primeiro fluxo da janela em que o cliente enviou um ClientHello.
   n_fluxos conta os SYN do cliente na janela e n_fluxos_ch os fluxos com
   ClientHello; mais de um indica nova tentativa do proprio cliente.
+  A conexao que o inspetor abriu para ESTE ClientHello e encontrada pelo campo
+  random (32 bytes) do ClientHello: o inspetor repassa os bytes sem alterar, de
+  modo que o mesmo random aparece no inicio da conexao ao destino.
 
-RESULTADO
+RESULTADO (unidade: o PRIMEIRO ClientHello de cada medicao)
   rota_correta | rota_padrao | outra_rota | conexao_reiniciada |
-  tempo_esgotado | outro. Vem do que o cliente observou: destino que
-  respondeu; certificado de outro nome ou resposta sem destino contam como
-  rota_padrao. O pcap decide um caso: se o inspetor enviou RST na conexao
-  analisada sem devolver nenhum byte, o resultado e conexao_reiniciada, ainda
-  que uma nova tentativa do proprio cliente tenha dado certo depois (o
-  desfecho final visto pelo cliente fica em resultado_cliente).
+  conexao_encerrada | tempo_esgotado | outro.
+  Com inspetor, o resultado vem do pcap, so da primeira conexao:
+    - o inspetor repassou o ClientHello a um destino e bytes de resposta
+      voltaram ao cliente: rota_correta (destino do nome pedido), rota_padrao
+      (destino padrao) ou outra_rota (destino de outro nome);
+    - nenhum byte de resposta e o inspetor terminou a conexao: o primeiro
+      sinal de termino que ele enviou decide entre conexao_reiniciada (RST) e
+      conexao_encerrada (FIN). Depois de um FIN, os segmentos que o cliente
+      ainda envia recebem RST do kernel do inspetor; isso continua sendo
+      conexao_encerrada, porque quem terminou foi o programa, com FIN;
+    - nenhum byte de resposta, nenhum termino pelo inspetor, e o cliente
+      desistiu por tempo: tempo_esgotado;
+    - qualquer outro caso: outro.
+  conexao_encerrada foi separada de "outro" porque apareceu como o modo de
+  falha de dois inspetores; o cliente a percebe como fim inesperado da
+  conexao, ou como reinicio se escrever depois do FIN.
+  Uma nova tentativa do proprio cliente nao muda o resultado. O desfecho final
+  visto pelo cliente fica em resultado_cliente, e salva_por_nova_tentativa
+  vale 1 quando a primeira conexao nao teve rota_correta mas o cliente
+  terminou com a resposta do destino pedido.
+  Sem inspetor (Parte 1) nao ha conexao repassada: o resultado vem do que o
+  cliente leu.
 
 CONFERENCIA
   O ClientHello e interpretado aqui, byte a byte. O dissector do tshark e
@@ -73,9 +93,10 @@ COLUNAS = [
     "ch_bytes", "n_segmentos", "tam_segmentos", "sni_inicio", "sni_fim",
     "sni_segmento", "sni_fora_1o_seg", "sni_nome", "key_share_antes_sni",
     "key_share_grupos", "ofereceu_mlkem", "n_extensoes", "ordem_extensoes",
-    "intervalo_seg2_ms", "espera_upstream_ms", "destino_upstream", "rst_do_inspetor",
-    "bytes_resposta", "resultado_cliente", "detalhe_cliente", "resultado",
-    "confere_tshark",
+    "intervalo_seg2_ms", "espera_upstream_ms", "destino_1a_conexao",
+    "destino_upstream", "rst_do_inspetor", "fin_do_inspetor", "bytes_resposta",
+    "resultado_cliente", "detalhe_cliente", "salva_por_nova_tentativa",
+    "resultado", "confere_tshark",
 ]
 
 
@@ -115,10 +136,18 @@ def resumir_fluxo(pacotes):
             off = (p["seq"] - isn - 1) & 0xFFFFFFFF
             dados.setdefault(off, (p["t"], p["dados"]))
     volta = [p for p in pacotes if p["src"] != origem]
+    ini = dados[0][1] if 0 in dados else b""
     return {
         "origem": origem, "destino": syn["dst"], "t_syn": syn["t"],
         "dados": dados,
+        # random do ClientHello, se o fluxo comeca com um (registro 22, tipo 1)
+        "random": (ini[11:43] if len(ini) >= 43 and ini[0] == 22 and ini[5] == 1
+                   else None),
         "rst_volta": any(p["flags"] & 0x04 for p in volta),
+        "fin_volta": any(p["flags"] & 0x01 for p in volta),
+        # primeiro sinal de termino vindo do outro lado: "fin", "rst" ou ""
+        "termino": next(("rst" if p["flags"] & 0x04 else "fin" for p in volta
+                         if p["flags"] & 0x05), ""),
         "bytes_volta": sum(p["len"] for p in volta),
     }
 
@@ -224,6 +253,8 @@ def leitura_tshark(pcap):
 
 
 def classificar(res_cliente, nome):
+    """Resultado a partir do que o cliente observou (usado sem inspetor e
+    como conferencia nas conexoes unicas)."""
     if res_cliente.startswith("destino:"):
         d = res_cliente.split(":", 1)[1]
         if d == nome:
@@ -250,7 +281,7 @@ def main():
     fluxos = {n: resumir_fluxo(p) for n, p in ler_pacotes(args.pcap).items()}
     fluxos = {n: f for n, f in fluxos.items() if f}
     tshark = leitura_tshark(args.pcap)
-    amostra = []
+    amostra, amostra_falha = [], []
 
     with open(args.conexoes, newline="") as fh:
         medicoes = [l for l in csv.reader(fh) if len(l) >= 6]
@@ -277,16 +308,41 @@ def main():
         })
         if com_ch:
             n, ch = com_ch[0]
-            if fluxos[n]["rst_volta"] and fluxos[n]["bytes_volta"] == 0:
-                linha["resultado"] = "conexao_reiniciada"
+            f = fluxos[n]
             linha.update(ch)
-            # primeiro SYN do inspetor a um destino depois do inicio desta conexao
-            t_up = [fluxos[u]["t_syn"] for u in upstream
-                    if fluxos[u]["t_syn"] >= fluxos[n]["t_syn"]]
-            if t_up:
-                linha["espera_upstream_ms"] = f"{(min(t_up) - ch['_t_ultimo_seg']) * 1000:.3f}"
-            linha["rst_do_inspetor"] = 1 if fluxos[n]["rst_volta"] else 0
-            linha["bytes_resposta"] = fluxos[n]["bytes_volta"]
+            linha["rst_do_inspetor"] = 1 if f["rst_volta"] else 0
+            linha["fin_do_inspetor"] = 1 if f["fin_volta"] else 0
+            linha["bytes_resposta"] = f["bytes_volta"]
+            if args.inspetor != "nenhum":
+                # conexao aberta pelo inspetor para ESTE ClientHello
+                par = next((u for u in upstream
+                            if fluxos[u]["random"] == f["random"]), None)
+                destino = ""
+                if par is not None:
+                    destino = DESTINOS.get(fluxos[par]["destino"],
+                                           fluxos[par]["destino"])
+                    linha["destino_1a_conexao"] = destino
+                    linha["espera_upstream_ms"] = (
+                        f"{(fluxos[par]['t_syn'] - ch['_t_ultimo_seg']) * 1000:.3f}")
+                if destino and f["bytes_volta"] > 0:
+                    linha["resultado"] = ("rota_correta" if destino == nome else
+                                          "rota_padrao" if destino == "padrao"
+                                          else "outra_rota")
+                elif f["termino"] == "rst":
+                    linha["resultado"] = "conexao_reiniciada"
+                elif f["termino"] == "fin":
+                    linha["resultado"] = "conexao_encerrada"
+                elif res_cli == "tempo_esgotado":
+                    linha["resultado"] = "tempo_esgotado"
+                else:
+                    linha["resultado"] = "outro"
+        elif args.inspetor != "nenhum":
+            linha["resultado"] = ("tempo_esgotado" if res_cli == "tempo_esgotado"
+                                  else "outro")
+        linha["salva_por_nova_tentativa"] = (
+            1 if linha["resultado"] != "rota_correta"
+            and res_cli == "destino:" + nome else 0)
+        if com_ch:
             if n in tshark:
                 esperado = (ch.get("ch_bytes"), ch.get("n_segmentos"),
                             ch.get("sni_nome", ""))
@@ -295,13 +351,21 @@ def main():
                 linha["confere_tshark"] = "NA"
         if rep == "0":
             amostra = do_cliente + upstream
+        if (not amostra_falha and args.inspetor != "nenhum"
+                and linha["resultado"] != "rota_correta"):
+            amostra_falha = do_cliente + upstream
         w.writerow([linha[c] for c in COLUNAS])
 
-    # Amostra guardada como evidencia: todos os fluxos da primeira conexao.
-    if args.amostra and amostra:
-        filtro = "tcp.stream in {" + ", ".join(str(n) for n in amostra) + "}"
-        subprocess.run(["tshark", "-r", args.pcap, "-Y", filtro, "-F", "pcap",
-                        "-w", args.amostra], capture_output=True)
+    # Amostras guardadas como evidencia: todos os fluxos da primeira medicao da
+    # condicao e, se houver, os da primeira medicao cujo resultado nao foi
+    # rota_correta (arquivo com o sufixo -falha).
+    if args.amostra:
+        for fl, arq in ((amostra, args.amostra),
+                        (amostra_falha, args.amostra.replace(".pcap", "-falha.pcap"))):
+            if fl:
+                filtro = "tcp.stream in {" + ", ".join(str(n) for n in fl) + "}"
+                subprocess.run(["tshark", "-r", args.pcap, "-Y", filtro, "-F", "pcap",
+                                "-w", arq], capture_output=True)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,207 @@
+### cliente
+# offloads em eth0 ANTES de desligar:
+rx-checksumming: on
+tx-checksumming: on
+tcp-segmentation-offload: on
+generic-segmentation-offload: on
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+# offloads em eth0 DEPOIS de desligar (tx rx tso gso gro lro):
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+### enlace
+# offloads em eth0 ANTES de desligar:
+rx-checksumming: on
+tx-checksumming: on
+tcp-segmentation-offload: on
+generic-segmentation-offload: on
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+# offloads em eth0 DEPOIS de desligar (tx rx tso gso gro lro):
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+# offloads em eth1 ANTES de desligar:
+rx-checksumming: on
+tx-checksumming: on
+tcp-segmentation-offload: on
+generic-segmentation-offload: on
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+# offloads em eth1 DEPOIS de desligar (tx rx tso gso gro lro):
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+### destino-alfa
+# offloads em eth0 ANTES de desligar:
+rx-checksumming: on
+tx-checksumming: on
+tcp-segmentation-offload: on
+generic-segmentation-offload: on
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+# offloads em eth0 DEPOIS de desligar (tx rx tso gso gro lro):
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+### destino-beta
+# offloads em eth0 ANTES de desligar:
+rx-checksumming: on
+tx-checksumming: on
+tcp-segmentation-offload: on
+generic-segmentation-offload: on
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+# offloads em eth0 DEPOIS de desligar (tx rx tso gso gro lro):
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+### destino-padrao
+# offloads em eth0 ANTES de desligar:
+rx-checksumming: on
+tx-checksumming: on
+tcp-segmentation-offload: on
+generic-segmentation-offload: on
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+# offloads em eth0 DEPOIS de desligar (tx rx tso gso gro lro):
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+### sonda-v3
+# offloads em eth0 ANTES de desligar:
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+# offloads em eth0 DEPOIS de desligar (tx rx tso gso gro lro):
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+### sonda-v2
+# offloads em eth0 ANTES de desligar:
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+# offloads em eth0 DEPOIS de desligar (tx rx tso gso gro lro):
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+### controle-e4
+# offloads em eth0 ANTES de desligar:
+rx-checksumming: on
+tx-checksumming: on
+tcp-segmentation-offload: on
+generic-segmentation-offload: on
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+# offloads em eth0 DEPOIS de desligar (tx rx tso gso gro lro):
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+
+##### estado ao final da rodada
+### cliente
+# eth0: mtu 1420, fila: qdisc noqueue 0: root refcnt 2 
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+### enlace
+# eth0: mtu 1420, fila: qdisc netem 804e: root refcnt 11 limit 1000 slot 55ms 55ms packets 1 seed 725986210388704483
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+# eth1: mtu 1420, fila: qdisc noqueue 0: root refcnt 2 
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+### destino-alfa
+# eth0: mtu 1420, fila: qdisc noqueue 0: root refcnt 2 
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+### destino-beta
+# eth0: mtu 1420, fila: qdisc noqueue 0: root refcnt 2 
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+### destino-padrao
+# eth0: mtu 1420, fila: qdisc noqueue 0: root refcnt 2 
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+### sonda-v3
+# eth0: mtu 1420, fila: qdisc noqueue 0: root refcnt 2 
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+### sonda-v2
+# eth0: mtu 1420, fila: qdisc noqueue 0: root refcnt 2 
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]
+### controle-e4
+# eth0: mtu 1420, fila: qdisc noqueue 0: root refcnt 2 
+rx-checksumming: off
+tx-checksumming: off
+tcp-segmentation-offload: off
+generic-segmentation-offload: off
+generic-receive-offload: off
+large-receive-offload: off [fixed]

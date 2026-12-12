@@ -16,7 +16,10 @@ O QUE E MEDIDO, POR CONEXAO
     server_name e se o grupo X25519MLKEM768 (0x11EC) foi oferecido;
   - intervalo entre a chegada do primeiro e do segundo segmento do ClientHello;
   - na Parte 2, para qual destino o inspetor abriu conexao, se o inspetor
-    enviou RST ao cliente e quantos bytes de resposta chegaram ao cliente.
+    enviou RST ao cliente e quantos bytes de resposta chegaram ao cliente;
+  - na Parte 2, quanto tempo depois da chegada do ULTIMO segmento do
+    ClientHello o inspetor enviou o SYN ao destino (espera_upstream_ms). Valor
+    negativo indicaria decisao tomada antes de o ClientHello estar completo.
 
 O QUE NAO E MEDIDO
   - nada do conteudo cifrado; o destino que atendeu vem do que o cliente leu
@@ -70,7 +73,7 @@ COLUNAS = [
     "ch_bytes", "n_segmentos", "tam_segmentos", "sni_inicio", "sni_fim",
     "sni_segmento", "sni_fora_1o_seg", "sni_nome", "key_share_antes_sni",
     "key_share_grupos", "ofereceu_mlkem", "n_extensoes", "ordem_extensoes",
-    "intervalo_seg2_ms", "destino_upstream", "rst_do_inspetor",
+    "intervalo_seg2_ms", "espera_upstream_ms", "destino_upstream", "rst_do_inspetor",
     "bytes_resposta", "resultado_cliente", "detalhe_cliente", "resultado",
     "confere_tshark",
 ]
@@ -144,6 +147,7 @@ def analisar_clienthello(dados):
         "tam_segmentos": "+".join(str(f - i) for i, f in limites),
         "intervalo_seg2_ms": (f"{(segs[1][1] - segs[0][1]) * 1000:.3f}"
                               if len(segs) > 1 else ""),
+        "_t_ultimo_seg": max(t for _, t, _ in segs),
     }
     if int.from_bytes(buf[6:9], "big") + 9 > total:
         return r   # ClientHello continua em outro registro: nao tratado
@@ -276,6 +280,11 @@ def main():
             if fluxos[n]["rst_volta"] and fluxos[n]["bytes_volta"] == 0:
                 linha["resultado"] = "conexao_reiniciada"
             linha.update(ch)
+            # primeiro SYN do inspetor a um destino depois do inicio desta conexao
+            t_up = [fluxos[u]["t_syn"] for u in upstream
+                    if fluxos[u]["t_syn"] >= fluxos[n]["t_syn"]]
+            if t_up:
+                linha["espera_upstream_ms"] = f"{(min(t_up) - ch['_t_ultimo_seg']) * 1000:.3f}"
             linha["rst_do_inspetor"] = 1 if fluxos[n]["rst_volta"] else 0
             linha["bytes_resposta"] = fluxos[n]["bytes_volta"]
             if n in tshark:
@@ -290,7 +299,7 @@ def main():
 
     # Amostra guardada como evidencia: todos os fluxos da primeira conexao.
     if args.amostra and amostra:
-        filtro = "tcp.stream in {" + " ".join(str(n) for n in amostra) + "}"
+        filtro = "tcp.stream in {" + ", ".join(str(n) for n in amostra) + "}"
         subprocess.run(["tshark", "-r", args.pcap, "-Y", filtro, "-F", "pcap",
                         "-w", args.amostra], capture_output=True)
 

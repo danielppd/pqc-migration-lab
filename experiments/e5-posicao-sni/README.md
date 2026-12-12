@@ -25,8 +25,8 @@ as duas pontas por software real e separa a pergunta em duas partes:
 A primeira rodada (piloto) mediu só o Traefik v3.8.2 e v2.11.66; os dados dela
 estão no histórico do repositório (commit `61bcc99`). A rodada atual repete
 aquelas condições e acrescenta os outros inspetores. As duas foram executadas
-no Docker Desktop; a rodada final será repetida em Linux nativo, e a seção
-final lista o que muda.
+no Docker Desktop. A matriz foi depois repetida em Linux nativo, com 20
+conexões por condição, e a seção final traz o resultado.
 
 ## Arquitetura
 
@@ -282,7 +282,11 @@ bash scripts/reextrair.sh  # regenera CSV, amostras e tabelas das capturas em re
 docker compose down      # encerra os contêineres
 ```
 
-Pré-requisito: Docker em execução. Nada é instalado no host; `analise.py` usa
+Pré-requisito: Docker em execução. Em Linux nativo são necessários também o
+módulo `sch_netem` (`sudo modprobe sch_netem`) e um limite de instâncias de
+inotify maior que o padrão de 128, porque os seis contêineres do Traefik não
+sobem sem ele (`sudo sysctl fs.inotify.max_user_instances=1024`); o sintoma é
+o `run.sh` parar em `sem resposta de 172.29.0.31`. Nada é instalado no host; `analise.py` usa
 só a biblioteca padrão do Python 3. São 414 condições (9 da Parte 1, 390 da
 Parte 2, sendo 30 por inspetor, e 15 do controle positivo), executadas em
 ordem aleatória com a semente gravada em `resultados/ambiente.txt`. Cada
@@ -640,7 +644,9 @@ espaçamento, entre 47,719 e 82,706 ms (mediana 56,557 ms), com 50 ms ou mais em
   Linux e interfaces virtuais (LRO fixo em desligado). Os offloads das pontas
   das interfaces que ficam na ponte, fora dos contêineres, não são visíveis nem
   ajustáveis daqui. A checagem possível foi feita no ponto de captura: nenhum
-  segmento do ClientHello passou de MTU − 40 bytes em 20.700 conexões.
+  segmento do ClientHello passou de MTU − 40 bytes em 20.700 conexões. A
+  rodada em Linux nativo (seção final) registra essas pontas e repete os
+  resultados, com amostra menor.
 - **Falhas que só aparecem com configuração fora do recomendado.** As do
   `haproxy-sem-accept` e do `haproxy-relato` dependem de omitir a regra que o
   manual do HAProxy recomenda; com a configuração do manual não houve falha.
@@ -678,33 +684,53 @@ espaçamento, entre 47,719 e 82,706 ms (mediana 56,557 ms), com 50 ms ou mais em
   Fast Open; o restante do trecho publicado foi mantido.
 - **Rota padrão no sniproxy:** o programa não tem o conceito, então a classe
   rota padrão não se aplica a ele.
-- **Rodada em Linux nativo:** não executada; a seção seguinte lista o que muda.
 
 Todas as imagens pedidas existem para a arquitetura usada e subiram; nenhum
 inspetor ou versão ficou de fora.
 
-## O que muda na rodada final em Linux nativo
+## Rodada em Linux nativo
 
-O `run.sh` não depende do macOS e o comando é o mesmo. Pontos a tratar:
+A matriz de 414 condições foi repetida em Ubuntu com kernel 7.0.0-38 (x86-64)
+e Docker Engine 29.5.3, sem máquina virtual, com 20 conexões por condição
+(8280 conexões, `./run.sh 20`, código do commit `3e302ed`). Os dados estão em
+[`resultados-linux/`](resultados-linux/), com os mesmos arquivos de
+`resultados/` e mais o `offloads-host.txt`. As 19 checagens de sanidade
+passaram.
 
-1. **Pré-requisitos.** Docker Engine com o plugin Compose e módulo
-   `sch_netem` disponível no kernel (em algumas distribuições ele vem em um
-   pacote de módulos extras). Em x86-64 a imagem do E5 é construída do mesmo
-   Dockerfile, e as imagens dos inspetores têm variante para essa arquitetura.
-2. **Offloads do lado da ponte.** Em Linux nativo as pontas das interfaces
-   virtuais ficam no host: registrar o estado delas com `ethtool -k` e
-   desligar GRO ali, o que fecha a limitação de plataforma acima.
-3. **Encaminhamento entre as duas redes.** O tráfego passa pelo contêiner
-   enlace, não pelo host. Se regras de firewall do host bloquearem esse
-   caminho, o `run.sh` para no teste de prontidão, antes de medir.
-4. **Repetições.** Para a proporção do Chromium, 300 conexões por condição
-   levam o intervalo a cerca de 0,06 para cada lado (`./run.sh 300`); com 414
-   condições, a duração cresce na mesma proporção.
-5. **Níveis intermediários de espaçamento.** Para localizar o limiar da falha
-   do `sniproxy-2.4.1` e do `haproxy-relato`, acrescentar níveis entre 0 e 55
-   ms ao plano.
-6. **Controle clássico do Chromium.** Só é possível com uma versão do
-   navegador até a 146, que ainda aceita `PostQuantumKeyAgreementEnabled`.
-   Seria outro cliente, e isso teria de ser declarado.
-7. **Versões.** As tags e o pacote do Chromium mudam com o tempo;
-   `ambiente.txt` registra o que foi usado em cada rodada.
+| medida | Docker Desktop (50 por condição) | Linux nativo (20 por condição) |
+|---|---|---|
+| Chromium, SNI fora do 1º segmento, MTU 1500 | 682/1400 (0,461 a 0,513) | 263/540 (0,445 a 0,529) |
+| Chromium, MTU 1420 | 715/1400 (0,485 a 0,537) | 270/540 (0,458 a 0,542) |
+| Chromium, MTU 1280 | 700/1400 (0,474 a 0,526) | 272/540 (0,462 a 0,546) |
+| Chromium, total | 2097/4200 (0,484 a 0,514) | 805/1620 (0,473 a 0,521) |
+| openssl e curl, SNI fora do 1º segmento | 0/8400 | 0/3240 |
+| `sniproxy-2.4.1`, híbrido em 2 segmentos, rota correta sem espaçamento e com 55 ms | 394/400 e 0/400 | 155/160 e 0/160 |
+| `haproxy-relato`, idem | 399/400 e 0/400 | 160/160 e 0/160 |
+| `haproxy-sem-accept`, rota correta, clássico e híbrido | 9/600 e 7/900 | 1/240 e 5/360 |
+| outros dez casos, híbridas sem rota correta | 1 (fechada pelo Chromium) | 5 (fechadas pelo Chromium) |
+| intervalo com espaçamento, mínimo, mediana e máximo (ms) | 47,719, 56,557 e 82,706 | 54,944, 55,016 e 55,752 |
+| controle positivo, híbrido em 2 segmentos reiniciado | 400/400 | 160/160 |
+
+- **O que se repetiu.** A proporção do Chromium, a ausência de efeito da
+  posição do SNI (com 55 ms, `sniproxy-2.4.1` encerrou 132 de 132 conexões com
+  o SNI no primeiro segmento e 28 de 28 fora dele; `haproxy-relato`, 135 de 135
+  e 25 de 25), a dependência do espaçamento e o momento da decisão (fora o
+  `haproxy-sem-accept`, SYN ao destino sempre depois do último segmento, em
+  3515 de 3515 conexões).
+- **O que mudou.** O espaçamento ficou mais regular e a checagem dos 50 ms,
+  que falhou em uma conexão no Docker Desktop, passou. As novas conexões que o
+  Chromium abre por conta própria, com a primeira já em rota correta, mudaram
+  de perfil: 5 de 600 navegações com espaçamento e 74 de 713 sem ele, contra
+  723 de 1500 e 2 de 1798 no Docker Desktop, além de 3 de 60 na Parte 1. A
+  causa não foi isolada. As cinco conexões fechadas pelo próprio Chromium
+  antes de qualquer resposta ocorreram diante do Traefik 3.6.10, 3.6.11 e
+  3.8.2, sem espaçamento, e as navegações terminaram bem pela nova tentativa.
+- **Offloads no host.** As 26 pontas de interface virtual no host foram
+  registradas durante a rodada: GRO e LRO desligados em todas, TSO e GSO
+  ligados, sem ajuste. Dentro dos contêineres os offloads foram desligados
+  como antes, e nenhum segmento do ClientHello passou de MTU − 40 bytes.
+- **Limites desta rodada.** Com 20 conexões por condição, as células com o SNI
+  fora do primeiro segmento e espaçamento têm de 24 a 38 conexões por
+  inspetor. Continuam por fazer os níveis intermediários de espaçamento, o
+  controle clássico do Chromium (só possível com versão até a 146, que ainda
+  aceita `PostQuantumKeyAgreementEnabled`) e um segundo navegador.

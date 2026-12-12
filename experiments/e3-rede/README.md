@@ -2,7 +2,7 @@
 
 Mede tempo de handshake TLS 1.3 e número de segmentos TCP para cada grupo de
 troca de chaves, variando **RTT, perda de pacotes e MTU** com `tc netem`. Testa
-a hipótese [H3](../../docs/content/docs/artigo/pergunta-e-hipoteses.mdx): sem perda
+a hipótese H3: sem perda
 o híbrido não adiciona RTT, e a penalidade só aparece com perda ou MTU reduzida.
 
 ## Arquitetura
@@ -69,6 +69,6 @@ indistinguíveis dentro do IC, consistente com a H3.
 
 - Rodar `./run.sh full` (30 reps, 4 grupos, RTT 20 e 100, perda 0/1/3) para os
   números finais com IC estreito.
-- **Aleatorizar a ordem** das condições (hoje a matriz roda em ordem fixa).
+- **Aleatorizar a ordem** das condições (atualmente a matriz roda em ordem fixa).
 - O relógio é do `s_client` (inclui setup de processo). Para isolar só o
   handshake de rede, a opção é instrumentar com o harness do E2 sobre socket real.

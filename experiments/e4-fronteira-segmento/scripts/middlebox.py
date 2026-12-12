@@ -32,7 +32,7 @@ COMO LE "O PRIMEIRO SEGMENTO"
 -----------------------------
 Um proxy em espaco de usuario le do buffer do socket, nao segmentos TCP crus; o
 kernel pode juntar segmentos ja chegados num unico recv(). Para modelar "olhar
-so o 1o segmento" de forma honesta, o proxy:
+so o 1o segmento" de forma fiel, o proxy:
   1. faz UM unico recv() de ate MSS bytes (MSS = MTU - 40, default 1240 p/ 1280);
   2. interpreta esse primeiro bloco como "o 1o segmento";
   3. exige o registro ClientHello completo dentro dele.

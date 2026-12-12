@@ -1,0 +1,38 @@
+# Configuracao dinamica do Traefik: roteadores TCP com regra HostSNI e TLS em
+# passthrough (o Traefik le o SNI do ClientHello e repassa os bytes cifrados,
+# sem terminar o TLS). Dois nomes com destino proprio e uma rota padrao
+# HostSNI(`*`) para qualquer outra conexao TLS.
+tcp:
+  routers:
+    alfa:
+      entryPoints: [tls]
+      rule: "HostSNI(`alfa.e5.test`)"
+      service: alfa
+      tls:
+        passthrough: true
+    beta:
+      entryPoints: [tls]
+      rule: "HostSNI(`beta.e5.test`)"
+      service: beta
+      tls:
+        passthrough: true
+    padrao:
+      entryPoints: [tls]
+      rule: "HostSNI(`*`)"
+      service: padrao
+      tls:
+        passthrough: true
+
+  services:
+    alfa:
+      loadBalancer:
+        servers:
+          - address: "172.29.0.11:4433"
+    beta:
+      loadBalancer:
+        servers:
+          - address: "172.29.0.12:4433"
+    padrao:
+      loadBalancer:
+        servers:
+          - address: "172.29.0.13:4433"

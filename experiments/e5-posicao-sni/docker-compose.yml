@@ -1,0 +1,113 @@
+# Infra do E5: duas redes dedicadas ligadas por um conteiner roteador (enlace).
+#
+#   rede acesso  172.29.1.0/24: cliente (.20), enlace (.2)
+#   rede servico 172.29.0.0/24: enlace (.2), destinos, Traefik, controle
+#
+#   Parte 1 (sem inspetor):  cliente --> enlace --> destino-alfa | destino-beta
+#   Parte 2 (com inspetor):  cliente --> enlace --> traefik-v3 | traefik-v2 --> destinos
+#   Controle positivo:       cliente --> enlace --> controle-e4 (middlebox.py do E4) --> destino-alfa
+#
+# O enlace existe porque o espacamento entre os segmentos do ClientHello so
+# pode ser imposto em um salto que ja recebe os segmentos separados: na saida
+# do proprio cliente a pilha TCP entrega o ClientHello a disciplina de fila
+# como um unico bloco, segmentado depois dela (ver scripts/rede.sh).
+#
+# Os contêineres do Traefik usam a imagem oficial sem alteracao, fixada por
+# tag. Cada um tem uma sonda (imagem do E5) que compartilha o mesmo namespace
+# de rede: e pela sonda que se ajusta MTU e offloads da interface do inspetor
+# e que se captura o trafego visto por ele. MTU, offloads e espacamento sao
+# aplicados em tempo de execucao (precisa de NET_ADMIN), como no E3 e no E4.
+
+x-ferramentas: &ferramentas
+  build: .
+  image: e5-posicao-sni
+  init: true            # processo 1 que recolhe filhos encerrados (tcpdump)
+  cap_add: [NET_ADMIN]
+  working_dir: /e5
+  volumes:
+    - ./scripts:/e5/scripts:ro
+    - ./analise.py:/e5/analise.py:ro
+    - ./resultados:/e5/resultados
+    - ../e4-fronteira-segmento/scripts/middlebox.py:/e5/e4/middlebox.py:ro
+
+services:
+  destino-alfa:
+    <<: *ferramentas
+    container_name: e5-destino-alfa
+    command: ["bash", "scripts/servidor.sh", "alfa"]
+    networks: { servico: { ipv4_address: 172.29.0.11 } }
+
+  destino-beta:
+    <<: *ferramentas
+    container_name: e5-destino-beta
+    command: ["bash", "scripts/servidor.sh", "beta"]
+    networks: { servico: { ipv4_address: 172.29.0.12 } }
+
+  destino-padrao:
+    <<: *ferramentas
+    container_name: e5-destino-padrao
+    command: ["bash", "scripts/servidor.sh", "padrao"]
+    networks: { servico: { ipv4_address: 172.29.0.13 } }
+
+  traefik-v3:
+    image: traefik:v3.8.2
+    container_name: e5-traefik-v3
+    volumes:
+      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./traefik/dinamico.yml:/etc/traefik/dinamico.yml:ro
+    networks: { servico: { ipv4_address: 172.29.0.31 } }
+    depends_on: [destino-alfa, destino-beta, destino-padrao]
+
+  traefik-v2:
+    image: traefik:v2.11.66
+    container_name: e5-traefik-v2
+    volumes:
+      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./traefik/dinamico.yml:/etc/traefik/dinamico.yml:ro
+    networks: { servico: { ipv4_address: 172.29.0.32 } }
+    depends_on: [destino-alfa, destino-beta, destino-padrao]
+
+  sonda-v3:
+    <<: *ferramentas
+    container_name: e5-sonda-v3
+    network_mode: "service:traefik-v3"
+    depends_on: [traefik-v3]
+
+  sonda-v2:
+    <<: *ferramentas
+    container_name: e5-sonda-v2
+    network_mode: "service:traefik-v2"
+    depends_on: [traefik-v2]
+
+  controle-e4:
+    <<: *ferramentas
+    container_name: e5-controle-e4
+    networks: { servico: { ipv4_address: 172.29.0.33 } }
+    depends_on: [destino-alfa]
+
+  enlace:
+    <<: *ferramentas
+    container_name: e5-enlace
+    sysctls:
+      net.ipv4.ip_forward: "1"
+    networks:
+      acesso: { ipv4_address: 172.29.1.2 }
+      servico: { ipv4_address: 172.29.0.2 }
+
+  cliente:
+    <<: *ferramentas
+    container_name: e5-cliente
+    networks: { acesso: { ipv4_address: 172.29.1.20 } }
+    depends_on: [enlace, traefik-v3, traefik-v2, controle-e4]
+
+networks:
+  acesso:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.29.1.0/24
+  servico:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.29.0.0/24
